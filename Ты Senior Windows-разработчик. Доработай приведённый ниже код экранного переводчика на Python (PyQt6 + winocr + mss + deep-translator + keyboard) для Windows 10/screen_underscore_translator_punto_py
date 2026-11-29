@@ -1,0 +1,355 @@
+import sys
+import math
+import threading
+import keyboard
+import mss
+import winocr
+from PIL import Image
+from deep_translator import GoogleTranslator
+from PyQt6.QtWidgets import (
+    QApplication, QWidget, QSystemTrayIcon, QMenu
+)
+from PyQt6.QtCore import Qt, QTimer, QRect, QPoint, pyqtSignal, QObject
+from PyQt6.QtGui import (
+    QPainter, QColor, QFont, QFontMetrics, QIcon, QPixmap, QPen, QCursor, QActionGroup
+)
+
+
+class SignalBridge(QObject):
+    trigger_full = pyqtSignal()
+    trigger_region = pyqtSignal()
+    show_overlay = pyqtSignal(list)
+    hide_overlay = pyqtSignal()
+
+
+class RegionSelector(QWidget):
+    """Окно выделения области экрана по Ctrl+K"""
+    region_selected = pyqtSignal(QRect)
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint |
+            Qt.WindowType.WindowStaysOnTopHint |
+            Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.start_pos = None
+        self.end_pos = None
+
+    def start(self):
+        screen = QApplication.primaryScreen().geometry()
+        self.setGeometry(screen)
+        self.start_pos = None
+        self.end_pos = None
+        self.showFullScreen()
+        self.activateWindow()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.start_pos = event.pos()
+            self.end_pos = event.pos()
+            self.update()
+        elif event.button() == Qt.MouseButton.RightButton:
+            self.hide()
+
+    def mouseMoveEvent(self, event):
+        if self.start_pos:
+            self.end_pos = event.pos()
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.start_pos:
+            rect = QRect(self.start_pos, self.end_pos).normalized()
+            self.hide()
+            if rect.width() > 10 and rect.height() > 10:
+                QTimer.singleShot(100, lambda: self.region_selected.emit(rect))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 90))
+        if self.start_pos and self.end_pos:
+            rect = QRect(self.start_pos, self.end_pos).normalized()
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+            painter.fillRect(rect, Qt.GlobalColor.transparent)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            painter.setPen(QPen(QColor(0, 180, 255), 2))
+            painter.drawRect(rect)
+
+
+class TranslationOverlay(QWidget):
+    """Прозрачный кликабельный слой с переводом поверх всех окон"""
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint |
+            Qt.WindowType.WindowStaysOnTopHint |
+            Qt.WindowType.WindowTransparentForInput |  # Пропускает клики мыши сквозь текст
+            Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.blocks = []
+        self.dismiss_mode = "hotkey"  # "hotkey", "mouse", "timer"
+        self.timer_seconds = 5
+        self.initial_mouse_pos = None
+
+        self.auto_hide_timer = QTimer(self)
+        self.auto_hide_timer.setSingleShot(True)
+        self.auto_hide_timer.timeout.connect(self.hide_overlay)
+
+        self.mouse_check_timer = QTimer(self)
+        self.mouse_check_timer.timeout.connect(self._check_mouse_moved)
+
+    def display_blocks(self, blocks):
+        if not blocks:
+            return
+        screen = QApplication.primaryScreen().geometry()
+        self.setGeometry(screen)
+        self.blocks = blocks
+        self.show()
+        self.update()
+
+        self.auto_hide_timer.stop()
+        self.mouse_check_timer.stop()
+
+        if self.dismiss_mode == "timer":
+            self.auto_hide_timer.start(self.timer_seconds * 1000)
+        elif self.dismiss_mode == "mouse":
+            # Небольшая задержка 400 мс, чтобы микросдвиг руки при нажатии клавиш не закрыл перевод сразу
+            QTimer.singleShot(400, self._start_mouse_tracking)
+
+    def _start_mouse_tracking(self):
+        if self.isVisible() and self.dismiss_mode == "mouse":
+            self.initial_mouse_pos = QCursor.pos()
+            self.mouse_check_timer.start(80)
+
+    def _check_mouse_moved(self):
+        if not self.isVisible() or not self.initial_mouse_pos:
+            self.mouse_check_timer.stop()
+            return
+        curr = QCursor.pos()
+        dist = math.hypot(curr.x() - self.initial_mouse_pos.x(), curr.y() - self.initial_mouse_pos.y())
+        if dist > 18:
+            self.hide_overlay()
+
+    def hide_overlay(self):
+        self.auto_hide_timer.stop()
+        self.mouse_check_timer.stop()
+        self.blocks = []
+        self.hide()
+
+    def paintEvent(self, event):
+        if not self.blocks:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        for item in self.blocks:
+            x, y, w, h = item["rect"]
+            text = item["translated"]
+            bg_color = QColor(*item["bg_color"])
+
+            # Определяем контрастный цвет текста (белый для тёмного фона 3ds Max, чёрный для светлого)
+            brightness = (bg_color.red() * 299 + bg_color.green() * 587 + bg_color.blue() * 114) / 1000
+            text_color = QColor(245, 245, 245) if brightness < 135 else QColor(20, 20, 20)
+
+            # Закрашиваем исходный английский текст цветом фона
+            pad = 2
+            box = QRect(x - pad, y - pad, w + pad * 2, h + pad * 2)
+            painter.setBrush(bg_color)
+            painter.setPen(QPen(QColor(100, 160, 255, 90), 1))
+            painter.drawRoundedRect(box, 3, 3)
+
+            # Автоподбор размера шрифта, чтобы русский текст влез в ширину кнопки
+            font_size = max(7, int(h * 0.72))
+            font = QFont("Segoe UI", font_size)
+            metrics = QFontMetrics(font)
+            while metrics.horizontalAdvance(text) > (w + 6) and font_size > 6:
+                font_size -= 1
+                font.setPointSize(font_size)
+                metrics = QFontMetrics(font)
+
+            painter.setFont(font)
+            painter.setPen(text_color)
+            painter.drawText(
+                box,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                text
+            )
+
+
+class ScreenTranslatorApp:
+    def __init__(self):
+        self.app = QApplication(sys.argv)
+        self.app.setQuitOnLastWindowClosed(False)
+
+        self.bridge = SignalBridge()
+        self.overlay = TranslationOverlay()
+        self.selector = RegionSelector()
+
+        self.bridge.trigger_full.connect(self.on_hotkey_full)
+        self.bridge.trigger_region.connect(self.on_hotkey_region)
+        self.bridge.show_overlay.connect(self.overlay.display_blocks)
+        self.bridge.hide_overlay.connect(self.overlay.hide_overlay)
+        self.selector.region_selected.connect(self.process_region)
+
+        self.is_busy = False
+        self._setup_tray()
+        self._register_hotkeys()
+
+    def _setup_tray(self):
+        # Создаём простую иконку для трея
+        pixmap = QPixmap(32, 32)
+        pixmap.fill(QColor(30, 130, 230))
+        painter = QPainter(pixmap)
+        painter.setPen(Qt.GlobalColor.white)
+        painter.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "A")
+        painter.end()
+
+        self.tray = QSystemTrayIcon(QIcon(pixmap), self.app)
+        menu = QMenu()
+
+        act_full = menu.addAction("Перевести весь экран (Ctrl+L)")
+        act_full.triggered.connect(self.on_hotkey_full)
+
+        act_reg = menu.addAction("Перевести область (Ctrl+K)")
+        act_reg.triggered.connect(self.on_hotkey_region)
+
+        menu.addSeparator()
+        mode_menu = menu.addMenu("Режим скрытия перевода")
+        group = QActionGroup(menu)
+
+        modes = [
+            ("По клавише (Ctrl+L / Esc)", "hotkey", 0),
+            ("При движении мыши", "mouse", 0),
+            ("Через 5 секунд", "timer", 5),
+            ("Через 10 секунд", "timer", 10),
+        ]
+        for label, mode_key, sec in modes:
+            act = mode_menu.addAction(label)
+            act.setCheckable(True)
+            if mode_key == "hotkey":
+                act.setChecked(True)
+            act.triggered.connect(lambda checked, m=mode_key, s=sec: self._set_mode(m, s))
+            group.addAction(act)
+
+        menu.addSeparator()
+        act_exit = menu.addAction("Выход")
+        act_exit.triggered.connect(self.exit_app)
+
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip("Screen Translator (Ctrl+L / Ctrl+K)")
+        self.tray.show()
+
+    def _set_mode(self, mode, seconds):
+        self.overlay.dismiss_mode = mode
+        if seconds > 0:
+            self.overlay.timer_seconds = seconds
+
+    def _register_hotkeys(self):
+        keyboard.add_hotkey("ctrl+l", lambda: self.bridge.trigger_full.emit())
+        keyboard.add_hotkey("ctrl+k", lambda: self.bridge.trigger_region.emit())
+        keyboard.add_hotkey("esc", lambda: self.bridge.hide_overlay.emit())
+
+    def on_hotkey_full(self):
+        if self.overlay.isVisible():
+            self.overlay.hide_overlay()
+            return
+        if not self.is_busy:
+            self.process_region(None)
+
+    def on_hotkey_region(self):
+        if self.overlay.isVisible():
+            self.overlay.hide_overlay()
+        if not self.is_busy:
+            self.selector.start()
+
+    def process_region(self, qrect):
+        self.is_busy = True
+        threading.Thread(target=self._worker, args=(qrect,), daemon=True).start()
+
+    def _worker(self, qrect):
+        try:
+            with mss.mss() as sct:
+                monitor = sct.monitors[1]
+                if qrect:
+                    grab_area = {
+                        "left": monitor["left"] + qrect.x(),
+                        "top": monitor["top"] + qrect.y(),
+                        "width": qrect.width(),
+                        "height": qrect.height()
+                    }
+                    offset_x, offset_y = qrect.x(), qrect.y()
+                else:
+                    grab_area = monitor
+                    offset_x, offset_y = 0, 0
+
+                raw = sct.grab(grab_area)
+                img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+
+            # Распознавание текста встроенным OCR Windows 10/11
+            ocr_result = winocr.recognize_pil_sync(img, lang="en")
+            lines_data = []
+            texts_to_translate = []
+
+            for line in ocr_result.get("lines", []):
+                words = line.get("words", [])
+                if not words:
+                    continue
+                text = line.get("text", "").strip()
+                if len(text) < 2 or text.isdigit():
+                    continue
+
+                min_x = min(w["bounding_rect"]["x"] for w in words)
+                min_y = min(w["bounding_rect"]["y"] for w in words)
+                max_x = max(w["bounding_rect"]["x"] + w["bounding_rect"]["width"] for w in words)
+                max_y = max(w["bounding_rect"]["y"] + w["bounding_rect"]["height"] for w in words)
+
+                x, y = int(min_x), int(min_y)
+                w, h = int(max_x - min_x), int(max_y - min_y)
+
+                # Берём цвет фона в левом верхнем углу рамки
+                sample_x = max(0, min(img.width - 1, x - 1))
+                sample_y = max(0, min(img.height - 1, y - 1))
+                bg_rgb = img.getpixel((sample_x, sample_y))
+
+                lines_data.append({
+                    "rect": (offset_x + x, offset_y + y, w, h),
+                    "bg_color": bg_rgb,
+                    "original": text
+                })
+                texts_to_translate.append(text)
+
+            if not texts_to_translate:
+                return
+
+            # Пакетный перевод всех строк одним запросом
+            translator = GoogleTranslator(source="en", target="ru")
+            translated_list = translator.translate_batch(texts_to_translate)
+
+            for item, tr_text in zip(lines_data, translated_list):
+                item["translated"] = tr_text if tr_text else item["original"]
+
+            self.bridge.show_overlay.emit(lines_data)
+        except Exception as e:
+            print(f"Ошибка: {e}")
+        finally:
+            self.is_busy = False
+
+    def exit_app(self):
+        keyboard.unhook_all()
+        self.tray.hide()
+        self.app.quit()
+
+    def run(self):
+        sys.exit(self.app.exec())
+
+
+if __name__ == "__main__":
+    ScreenTranslatorApp().run()
