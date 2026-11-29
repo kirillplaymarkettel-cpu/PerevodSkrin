@@ -23,11 +23,11 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install PyQt6 mss winocr deep-translator keyboard pyinstaller
+          pip install mss numpy opencv-python-headless pytesseract deep-translator PyQt6 pyinstaller Pillow
 
-      - name: Build portable EXE
+      - name: Build EXE
         run: |
-          pyinstaller --onefile --noconsole --name "ScreenTranslator" main.py
+          pyinstaller --noconsole --onefile --name "ScreenTranslator" main.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
