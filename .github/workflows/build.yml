@@ -1,21 +1,18 @@
-name: Build Windows EXE
+name: Build ScreenTranslator Portable
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -23,14 +20,19 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install keyboard mss Pillow PyQt6 winocr deep-translator pyinstaller
+          pip install -r requirements.txt
 
-      - name: Build EXE
+      - name: Build Portable EXE
         run: |
-          pyinstaller --noconsole --onefile --collect-all winocr --collect-all winsdk --collect-all keyboard --name "ScreenTranslator" main.py
+          pyinstaller --noconfirm --onefile --windowed --name "ScreenTranslatorPortable" `
+            --collect-all winocr `
+            --collect-all winsdk `
+            --hidden-import pynput.keyboard._win32 `
+            --hidden-import pynput.mouse._win32 `
+            main.py
 
-      - name: Upload artifact
+      - name: Upload Portable EXE
         uses: actions/upload-artifact@v4
         with:
-          name: ScreenTranslator-Portable
-          path: dist/ScreenTranslator.exe
+          name: ScreenTranslatorPortable
+          path: dist/ScreenTranslatorPortable.exe
