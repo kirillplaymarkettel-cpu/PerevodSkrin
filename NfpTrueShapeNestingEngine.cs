@@ -179,7 +179,7 @@ public sealed class NfpTrueShapeNestingEngine : INestingEngine
 
                     foreach (var rec in placedRecords)
                     {
-                        var pairNfp = Clipper.MinkowskiDiff(movingNfpLocal, rec.NfpPoly, isClosed: true);
+                        var pairNfp = Clipper.MinkowskiDiff(movingNfpLocal, rec.NfpPoly, true);
                         foreach (var p in pairNfp)
                         {
                             if (p.Count >= 3) forbiddenNfps.Add(p);
@@ -188,7 +188,7 @@ public sealed class NfpTrueShapeNestingEngine : INestingEngine
 
                     foreach (var kp in keepOutPaths)
                     {
-                        var kpNfp = Clipper.MinkowskiDiff(movingNfpLocal, kp, isClosed: true);
+                        var kpNfp = Clipper.MinkowskiDiff(movingNfpLocal, kp, true);
                         foreach (var p in kpNfp)
                         {
                             if (p.Count >= 3) forbiddenNfps.Add(p);
@@ -334,7 +334,7 @@ public sealed class NfpTrueShapeNestingEngine : INestingEngine
             p64.Add(ClipperBridge.ToPoint64(rot.Apply(pt)));
 
         NestingHelpers.EnsureCcw(p64);
-        var simplified = Clipper.SimplifyPath(p64, 0.35 * GeometryConstants.ClipperScale, isClosedPath: true);
+        var simplified = Clipper.SimplifyPath(p64, 0.35 * GeometryConstants.ClipperScale, true);
         if (simplified.Count >= 3) p64 = NestingHelpers.EnsureCcw(simplified);
 
         cache[key] = p64;

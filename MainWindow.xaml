@@ -167,14 +167,14 @@
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="NestFlow CNC" FontWeight="Bold" FontSize="15"
                                Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <Button Content="↓ Забрать из Corel" Style="{StaticResource TopBtnStyle}" Command="{Binding ImportFromCorelInfoCommand}" />
-                    <Button Content="Открыть DXF" Style="{StaticResource TopBtnStyle}" Command="{Binding OpenDxfCommand}" />
+                    <Button Content="↓ Забрать из Corel" Style="{StaticResource TopBtnStyle}" Command="{Binding ImportFromCorelCommand}" IsEnabled="{Binding IsNotBusy}" />
+                    <Button Content="Открыть DXF/SVG" Style="{StaticResource TopBtnStyle}" Command="{Binding OpenVectorFileCommand}" IsEnabled="{Binding IsNotBusy}" />
                     <Button Content="Демо-набор" Style="{StaticResource TopBtnStyle}" Command="{Binding LoadDemoPartsCommand}" />
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="↑ Вернуть в Corel" Style="{StaticResource TopBtnStyle}" Command="{Binding ExportToCorelInfoCommand}" />
-                    <Button Content="Экспорт DXF" Style="{StaticResource AccentBtnStyle}" Command="{Binding ExportDxfCommand}" />
+                    <Button Content="↑ Вернуть в Corel" Style="{StaticResource TopBtnStyle}" Command="{Binding ExportToCorelCommand}" IsEnabled="{Binding IsNotBusy}" />
+                    <Button Content="Экспорт DXF/SVG" Style="{StaticResource AccentBtnStyle}" Command="{Binding ExportVectorFileCommand}" IsEnabled="{Binding IsNotBusy}" />
                     <Button Content="☀ / ☾" ToolTip="Переключить тему (Тёмная / Светлая)"
                             Style="{StaticResource TopBtnStyle}" Command="{Binding ToggleThemeCommand}" Margin="8,0,0,0" />
                 </StackPanel>
@@ -250,8 +250,20 @@
                         <!-- Секция 1: Лист и отступы -->
                         <Expander Header="Лист, отступы и прижимы" IsExpanded="True" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
-                                <TextBlock Text="Пресет материала" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,3" />
-                                <ComboBox ItemsSource="{Binding MaterialPresets}" SelectedItem="{Binding SelectedPreset}" Margin="0,0,0,8" />
+                                <TextBlock Text="Пресет материала (автосохранение в JSON)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,3" />
+                                <ComboBox ItemsSource="{Binding MaterialPresets}" SelectedItem="{Binding SelectedPreset}" Margin="0,0,0,6" />
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="4" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding NewPresetName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Имя пресета для сохранения" />
+                                    <Button Grid.Column="2" Content="+ Сохр." Style="{StaticResource TopBtnStyle}" Padding="7,4" Margin="0" Command="{Binding SaveCustomPresetCommand}" />
+                                    <Button Grid.Column="4" Content="✕" ToolTip="Удалить выбранный пресет" Style="{StaticResource TopBtnStyle}" Padding="7,4" Margin="0" Command="{Binding DeleteSelectedPresetCommand}" />
+                                </Grid>
 
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
@@ -311,6 +323,17 @@
                                              ToolTip="Диаметр/размер зоны в мм" Margin="0,0,6,0" />
                                     <Button Grid.Column="2" Content="Очистить" Style="{StaticResource TopBtnStyle}"
                                             Command="{Binding ClearKeepOutZonesCommand}" />
+                                </Grid>
+
+                                <TextBlock Text="Деловой обрезок (произвольный лист)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,8,0,4" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Content="Задать контур (DXF/SVG)" Style="{StaticResource TopBtnStyle}" Margin="0" Command="{Binding LoadRemnantBoundaryCommand}" />
+                                    <Button Grid.Column="2" Content="Сброс" Style="{StaticResource TopBtnStyle}" Margin="0" Command="{Binding ClearRemnantBoundaryCommand}" />
                                 </Grid>
                             </StackPanel>
                         </Expander>
@@ -457,6 +480,9 @@
                                     <TextBlock Text="Коэффициент ускорения/торможения" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" />
                                     <TextBox Text="{Binding AccelerationFactor, UpdateSourceTrigger=PropertyChanged}" />
                                 </StackPanel>
+
+                                <Separator Margin="0,8" Background="{DynamicResource BorderBrushTheme}" />
+                                <CheckBox Content="Слой визуализации маршрута в Corel (непечатаемый)" IsChecked="{Binding CreateCorelRouteLayer}" />
                             </StackPanel>
                         </Expander>
 

@@ -93,9 +93,7 @@ public static class ClipperBridge
         if (Math.Abs(deltaMm) < 1e-6)
             return new Paths64(paths);
 
-        var offset = new ClipperOffset(
-            miterLimit: 2.5,
-            arcTolerance: Math.Max(0.01, arcToleranceMm) * Scale);
+        var offset = new ClipperOffset(2.5, Math.Max(0.01, arcToleranceMm) * Scale);
 
         offset.AddPaths(paths, joinType, endType);
         var solution = new Paths64();
@@ -146,7 +144,7 @@ public static class ClipperBridge
         var simplified = new Paths64(inflated.Count);
         foreach (var p in inflated)
         {
-            var sp = Clipper.SimplifyPath(p, 0.05 * Scale, isClosedPath: true);
+            var sp = Clipper.SimplifyPath(p, 0.05 * Scale, true);
             if (sp.Count >= 3)
                 simplified.Add(sp);
         }

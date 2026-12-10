@@ -32,8 +32,13 @@ public sealed class PartDefinition
     /// <summary>Шаг угла при режиме Free (1°, 5°, 15°, 45°, 90°).</summary>
     public double RotationStepDeg { get; set; } = 90.0;
 
-    /// <summary>Идентификатор исходной группы/формы в CorelDRAW.</summary>
+    /// <summary>Основной идентификатор исходной группы/формы в CorelDRAW.</summary>
     public int? CorelStaticId { get; set; }
+
+    /// <summary>
+    /// Все StaticID объектов CorelDRAW, объединённых в данную деталь (например, внешний контур + отдельные несгруппированные выборки).
+    /// </summary>
+    public List<int> SourceCorelStaticIds { get; set; } = new();
 
     /// <summary>Исходная базовая точка в координатах CorelDRAW до нормализации в локальный центр.</summary>
     public Point2D OriginalOriginMm { get; set; }

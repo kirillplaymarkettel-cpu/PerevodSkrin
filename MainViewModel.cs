@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,9 @@ namespace NestFlowCnc.UI.ViewModels;
 public sealed partial class MainViewModel : ObservableObject
 {
     private readonly DxfService _dxfService = new();
+    private readonly SvgService _svgService = new();
+    private readonly CorelDrawBridge _corelBridge = new();
+    private readonly PresetStorageService _presetStorage = new();
     private readonly PreflightValidator _preflightValidator = new();
     private readonly CollisionSolver _collisionSolver = new();
     private readonly ToolpathEngine _toolpathEngine = new();
@@ -35,7 +39,7 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _workerCts;
     private int _manualNextOrder = 1;
 
-    public ObservableCollection<MaterialPreset> MaterialPresets { get; } = new(MaterialPreset.CreateDefaults());
+    public ObservableCollection<MaterialPreset> MaterialPresets { get; } = new();
     public ObservableCollection<SheetModel> Sheets { get; } = new();
     public ObservableCollection<PartDefinition> PartDefinitions { get; } = new();
     public ObservableCollection<PreflightIssue> PreflightIssueItems { get; } = new();
@@ -71,9 +75,9 @@ public sealed partial class MainViewModel : ObservableObject
     };
 
     [ObservableProperty] private MaterialPreset? _selectedPreset;
+    [ObservableProperty] private string _newPresetName = "Мой материал";
     [ObservableProperty] private SheetModel _activeSheet;
 
-    // Параметры листа и 4 независимых отступа
     [ObservableProperty] private double _sheetWidthMm = 1525.0;
     [ObservableProperty] private double _sheetHeightMm = 1525.0;
     [ObservableProperty] private double _marginLeftMm = 15.0;
@@ -81,12 +85,10 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _marginTopMm = 15.0;
     [ObservableProperty] private double _marginBottomMm = 15.0;
 
-    // Зоны прижима / саморезов
     [ObservableProperty] private bool _isPlacingKeepOut;
     [ObservableProperty] private KeepOutShapeType _newKeepOutShape = KeepOutShapeType.Circle;
     [ObservableProperty] private double _newKeepOutSizeMm = 35.0;
 
-    // Фреза и раскладка
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RecommendedGapHint))]
     private double _bitDiameterMm = 6.0;
@@ -98,11 +100,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string RecommendedGapHint => $"Рекомендуемый зазор: {BitDiameterMm + 2.0:0.#} мм (фреза {BitDiameterMm:0.#} + 2 мм)";
 
-    // Pre-flight сводка
     [ObservableProperty] private string _preflightSummaryText = "Нажмите «Проверить», чтобы проанализировать углы под фрезу и разрывы.";
     [ObservableProperty] private PreflightIssue? _selectedPreflightIssue;
 
-    // Выбранная деталь
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedPart))]
     private PartPlacement? _selectedPlacement;
@@ -115,18 +115,17 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _selectedPartRotationStep = 90.0;
     [ObservableProperty] private string _selectedPartAngleText = "0°";
 
-    // Маршрут, ручная стрелка, клик-нумерация и скорость станка
     [ObservableProperty] private ToolpathSortMode _selectedSortMode = ToolpathSortMode.SnakeX;
     [ObservableProperty] private bool _isDrawingGuideCurveMode;
     [ObservableProperty] private bool _isManualNumberingMode;
     [ObservableProperty] private IReadOnlyList<Point2D> _guideCurvePoints = Array.Empty<Point2D>();
+    [ObservableProperty] private bool _createCorelRouteLayer = true;
 
     [ObservableProperty] private bool _useStandardMaterialSpeed = true;
     [ObservableProperty] private double _cuttingFeedMmPerMin = 3200.0;
     [ObservableProperty] private double _rapidFeedMmPerMin = 10000.0;
     [ObservableProperty] private double _accelerationFactor = 1.25;
 
-    // Таймлайн-плеер (Шлейф / Брекетинг)
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(MaxStepIndex))]
     [NotifyPropertyChangedFor(nameof(HasToolpathSteps))]
@@ -167,8 +166,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    // Статус и живая статистика
-    [ObservableProperty] private string _statusMessage = "Готов к работе. Загрузите DXF или нажмите «Демо-набор».";
+    [ObservableProperty] private string _statusMessage = "Готов к работе. Заберите детали из CorelDRAW, откройте DXF/SVG или нажмите «Демо-набор».";
     [ObservableProperty] private string _cursorCoordinatesText = "X: 0.0 мм  Y: 0.0 мм";
     [ObservableProperty] private string _statsSummaryText = "КПД: 0.0% | Площадь: 0.00 м² | Деталей: 0 | Рез: 0.0 м | Холостой: 0.0 м | Время: 0.0 мин";
 
@@ -183,10 +181,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
+        foreach (var preset in _presetStorage.LoadOrCreateDefaults())
+            MaterialPresets.Add(preset);
+
         var firstSheet = new SheetModel { Index = 0 };
         Sheets.Add(firstSheet);
         _activeSheet = firstSheet;
-        SelectedPreset = MaterialPresets.First();
+        SelectedPreset = MaterialPresets.FirstOrDefault();
 
         _playbackTimer = new DispatcherTimer
         {
@@ -274,6 +275,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnSelectedPresetChanged(MaterialPreset? value)
     {
         if (value == null) return;
+        NewPresetName = value.Name;
         SheetWidthMm = value.SheetWidthMm;
         SheetHeightMm = value.SheetHeightMm;
         MarginLeftMm = value.MarginLeftMm;
@@ -459,18 +461,14 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        // Гранулярность «По деталям» — прыгаем целиком на следующую/предыдущую деталь
         Guid currentPartId = ToolpathSteps[ActiveStepIndex].PlacementId;
         int idx = ActiveStepIndex + direction;
         while (idx >= 0 && idx < ToolpathSteps.Count && ToolpathSteps[idx].PlacementId == currentPartId)
-        {
             idx += direction;
-        }
 
-        if (idx >= 0 && idx < ToolpathSteps.Count)
-            ActiveStepIndex = idx;
-        else
-            ActiveStepIndex = direction > 0 ? ToolpathSteps.Count - 1 : 0;
+        ActiveStepIndex = (idx >= 0 && idx < ToolpathSteps.Count)
+            ? idx
+            : (direction > 0 ? ToolpathSteps.Count - 1 : 0);
     }
 
     public void SetInteractionStatus(string message) => StatusMessage = message;
@@ -493,14 +491,208 @@ public sealed partial class MainViewModel : ObservableObject
         TriggerCanvasRedraw();
     }
 
-    // --------------------- РАСКЛАДКА (3 АЛГОРИТМА + ОТМЕНА) ---------------------
+    [RelayCommand]
+    private void SaveCustomPreset()
+    {
+        string name = string.IsNullOrWhiteSpace(NewPresetName)
+            ? $"Материал {SheetWidthMm:0}×{SheetHeightMm:0}"
+            : NewPresetName.Trim();
+
+        var existing = MaterialPresets.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        var preset = existing ?? new MaterialPreset { Name = name };
+
+        preset.SheetWidthMm = SheetWidthMm;
+        preset.SheetHeightMm = SheetHeightMm;
+        preset.MarginLeftMm = MarginLeftMm;
+        preset.MarginRightMm = MarginRightMm;
+        preset.MarginTopMm = MarginTopMm;
+        preset.MarginBottomMm = MarginBottomMm;
+        preset.DefaultBitDiameterMm = BitDiameterMm;
+        preset.DefaultPartGapMm = PartGapMm;
+        preset.CuttingFeedMmPerMin = CuttingFeedMmPerMin;
+        preset.RapidFeedMmPerMin = RapidFeedMmPerMin;
+        preset.AccelerationFactor = AccelerationFactor;
+
+        if (existing == null)
+            MaterialPresets.Add(preset);
+
+        _presetStorage.Save(MaterialPresets);
+        SelectedPreset = preset;
+        StatusMessage = $"Пресет «{preset.Name}» сохранён в JSON ({_presetStorage.StorageFilePath}).";
+    }
+
+    [RelayCommand]
+    private void DeleteSelectedPreset()
+    {
+        if (SelectedPreset == null || MaterialPresets.Count <= 1) return;
+        string removedName = SelectedPreset.Name;
+        MaterialPresets.Remove(SelectedPreset);
+        _presetStorage.Save(MaterialPresets);
+        SelectedPreset = MaterialPresets.FirstOrDefault();
+        StatusMessage = $"Пресет «{removedName}» удалён.";
+    }
+
+    [RelayCommand]
+    private void LoadRemnantBoundary()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Загрузить контур делового обрезка (DXF / SVG)",
+            Filter = "Векторные чертежи (*.dxf;*.svg)|*.dxf;*.svg|DXF (*.dxf)|*.dxf|SVG (*.svg)|*.svg"
+        };
+
+        if (dlg.ShowDialog() != true) return;
+
+        try
+        {
+            List<PartDefinition> imported = Path.GetExtension(dlg.FileName).Equals(".svg", StringComparison.OrdinalIgnoreCase)
+                ? _svgService.Import(dlg.FileName).Parts
+                : _dxfService.Import(dlg.FileName).Parts;
+
+            var largest = imported.OrderByDescending(p => p.OuterContour.Area).FirstOrDefault();
+            if (largest == null || largest.OuterContour.Points.Count < 3)
+                throw new InvalidOperationException("В файле не найден замкнутый контур обрезка.");
+
+            var b = largest.OuterContour.GetBounds();
+            var shiftedPts = largest.OuterContour.Points.Select(pt => pt.Offset(-b.MinX, -b.MinY)).ToList();
+
+            ActiveSheet.RemnantBoundary = new Contour { Points = shiftedPts, IsClosed = true };
+            SheetWidthMm = Math.Ceiling(b.Width);
+            SheetHeightMm = Math.Ceiling(b.Height);
+            MarginLeftMm = 0;
+            MarginRightMm = 0;
+            MarginTopMm = 0;
+            MarginBottomMm = 0;
+            ApplySheetDimensions();
+            RequestFitToSheet?.Invoke(this, EventArgs.Empty);
+            StatusMessage = $"Задан деловой обрезок ({b.Width:0.0}×{b.Height:0.0} мм, площадь {ActiveSheet.RemnantBoundary.Area / 1_000_000.0:0.000} м²).";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Ошибка загрузки обрезка:\n{ex.Message}", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    [RelayCommand]
+    private void ClearRemnantBoundary()
+    {
+        ActiveSheet.RemnantBoundary = null;
+        ApplySheetDimensions();
+        StatusMessage = "Граница листа возвращена к прямоугольнику.";
+    }
+
+    [RelayCommand]
+    private async Task ImportFromCorelAsync()
+    {
+        CancelBackgroundWork();
+        _workerCts = new CancellationTokenSource();
+        var token = _workerCts.Token;
+
+        IsBusy = true;
+        StatusMessage = "Подключение к активному окну CorelDRAW (COM Late Binding)...";
+
+        try
+        {
+            var res = await _corelBridge.ImportFromActiveCorelAsync(GeometryConstants.DefaultChordToleranceMm, token);
+
+            PartDefinitions.Clear();
+            Sheets.Clear();
+            var sheet0 = new SheetModel
+            {
+                Index = 0,
+                WidthMm = SheetWidthMm,
+                HeightMm = SheetHeightMm,
+                MarginLeftMm = MarginLeftMm,
+                MarginRightMm = MarginRightMm,
+                MarginTopMm = MarginTopMm,
+                MarginBottomMm = MarginBottomMm
+            };
+            Sheets.Add(sheet0);
+            ActiveSheet = sheet0;
+
+            PreflightIssueItems.Clear();
+            PreflightIssues = Array.Empty<PreflightIssue>();
+            GuideCurvePoints = Array.Empty<Point2D>();
+
+            foreach (var part in res.Parts)
+            {
+                ClipperBridge.EnsurePartHaloCache(part, PartGapMm);
+                PartDefinitions.Add(part);
+            }
+
+            PlacePartsInitialGrid(res.Parts);
+            _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
+            RebuildToolpath(preserveStepIndex: false);
+            RequestFitToSheet?.Invoke(this, EventArgs.Empty);
+
+            string sourceKind = res.UsedSelection ? "из выделения" : "с активного слоя";
+            StatusMessage = $"Забрано из CorelDRAW ({res.CorelVersion}, «{res.DocumentName}», {sourceKind}): деталей {res.Parts.Count}, объектов {res.ShapesProcessed} (пропущено: {res.SkippedShapes}).";
+            _ = RunPreflightCheckAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Импорт из CorelDRAW отменён.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "NestFlow CNC — CorelDRAW", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusMessage = $"CorelDRAW: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportToCorelAsync()
+    {
+        if (Sheets.All(s => s.Placements.Count == 0))
+        {
+            MessageBox.Show("На листах нет деталей для возврата в CorelDRAW.", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        CancelBackgroundWork();
+        _workerCts = new CancellationTokenSource();
+        var token = _workerCts.Token;
+
+        IsBusy = true;
+        StatusMessage = "Возврат раскладки и Z-порядка реза в CorelDRAW (BeginCommandGroup)...";
+
+        try
+        {
+            var options = new CorelExportOptions
+            {
+                CreateRouteLayer = CreateCorelRouteLayer,
+                ReorderCutZOrder = true,
+                DrawSheetFrames = true
+            };
+
+            var res = await _corelBridge.ExportToActiveCorelAsync(Sheets.ToList(), ToolpathSteps, options, token);
+            StatusMessage = $"Возвращено в CorelDRAW («{res.DocumentName}»): листов {res.SheetsExported}, оригиналов {res.OriginalObjectsTransformed}, дублей {res.CopiesDuplicated}, новых кривых {res.NewCurvesDrawn}. Отмена: Ctrl+Z.";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Возврат в CorelDRAW отменён.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "NestFlow CNC — CorelDRAW", MessageBoxButton.OK, MessageBoxImage.Warning);
+            StatusMessage = $"CorelDRAW экспорт: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
     [RelayCommand]
     private async Task RunNestingAsync()
     {
         if (PartDefinitions.Count == 0)
         {
-            StatusMessage = "Нет деталей для раскладки. Загрузите DXF или «Демо-набор».";
+            StatusMessage = "Нет деталей для раскладки. Заберите из CorelDRAW, загрузите DXF/SVG или «Демо-набор».";
             return;
         }
 
@@ -572,8 +764,6 @@ public sealed partial class MainViewModel : ObservableObject
         _workerCts?.Cancel();
     }
 
-    // --------------------- МАРШРУТ И ТАЙМЛАЙН-ПЛЕЕР ---------------------
-
     [RelayCommand]
     private void RebuildToolpathCommandAction()
     {
@@ -638,13 +828,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void AdvancePlaybackStep()
     {
-        if (ToolpathSteps.Count == 0)
-        {
-            StopPlayback();
-            return;
-        }
-
-        if (ActiveStepIndex >= ToolpathSteps.Count - 1)
+        if (ToolpathSteps.Count == 0 || ActiveStepIndex >= ToolpathSteps.Count - 1)
         {
             StopPlayback();
             return;
@@ -696,8 +880,6 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateStats(built.Metrics);
         TriggerCanvasRedraw();
     }
-
-    // --------------------- ПОВОРОТ, PRE-FLIGHT, ФАЙЛЫ ---------------------
 
     [RelayCommand]
     private void RotateSelected(string deltaStr)
@@ -853,49 +1035,66 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void OpenDxf()
+    private void OpenVectorFile()
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Открыть чертёж DXF",
-            Filter = "DXF чертежи (*.dxf)|*.dxf|Все файлы (*.*)|*.*"
+            Title = "Открыть чертёж DXF или SVG",
+            Filter = "Векторные чертежи (*.dxf;*.svg)|*.dxf;*.svg|DXF чертежи (*.dxf)|*.dxf|SVG файлы (*.svg)|*.svg|Все файлы (*.*)|*.*"
         };
 
         if (dlg.ShowDialog() != true) return;
 
         try
         {
-            var result = _dxfService.Import(dlg.FileName);
+            List<PartDefinition> importedParts;
+            int rawCount;
+            string formatLabel;
+
+            if (Path.GetExtension(dlg.FileName).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                var svgRes = _svgService.Import(dlg.FileName);
+                importedParts = svgRes.Parts;
+                rawCount = svgRes.RawContoursCount;
+                formatLabel = "SVG";
+            }
+            else
+            {
+                var dxfRes = _dxfService.Import(dlg.FileName);
+                importedParts = dxfRes.Parts;
+                rawCount = dxfRes.RawContoursCount;
+                formatLabel = dxfRes.FormatDetected;
+            }
+
             PartDefinitions.Clear();
             ActiveSheet.Placements.Clear();
             PreflightIssueItems.Clear();
             PreflightIssues = Array.Empty<PreflightIssue>();
             GuideCurvePoints = Array.Empty<Point2D>();
 
-            foreach (var part in result.Parts)
+            foreach (var part in importedParts)
             {
                 ClipperBridge.EnsurePartHaloCache(part, PartGapMm);
                 PartDefinitions.Add(part);
             }
 
-            PlacePartsInitialGrid(result.Parts);
+            PlacePartsInitialGrid(importedParts);
             _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
             RebuildToolpath(preserveStepIndex: false);
             RequestFitToSheet?.Invoke(this, EventArgs.Empty);
 
-            StatusMessage = $"Загружено деталей: {result.Parts.Count} (PolyTree64, контуров: {result.RawContoursCount}) [{result.FormatDetected}].";
+            StatusMessage = $"Загружено деталей: {importedParts.Count} (PolyTree64, контуров: {rawCount}) [{formatLabel}].";
             _ = RunPreflightCheckAsync();
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Ошибка загрузки DXF:
-{ex.Message}", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Error);
-            StatusMessage = $"Ошибка импорта DXF: {ex.Message}";
+            MessageBox.Show($"Ошибка загрузки файла:\n{ex.Message}", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusMessage = $"Ошибка импорта: {ex.Message}";
         }
     }
 
     [RelayCommand]
-    private void ExportDxf()
+    private void ExportVectorFile()
     {
         if (ActiveSheet.Placements.Count == 0)
         {
@@ -905,8 +1104,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         var dlg = new SaveFileDialog
         {
-            Title = "Экспорт листа в DXF",
-            Filter = "DXF AutoCAD 2000 (*.dxf)|*.dxf|DXF R12 Универсальный ЧПУ (*.dxf)|*.dxf",
+            Title = "Экспорт листа в DXF / SVG",
+            Filter = "DXF AutoCAD 2000 (*.dxf)|*.dxf|DXF R12 Универсальный ЧПУ (*.dxf)|*.dxf|SVG вектор (мм) (*.svg)|*.svg",
             FileName = $"NestFlow_Sheet_{ActiveSheet.Index + 1}.dxf"
         };
 
@@ -914,14 +1113,21 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            var version = dlg.FilterIndex == 2 ? DxfExportVersion.AutoCadR12 : DxfExportVersion.AutoCad2000;
-            _dxfService.ExportSheet(dlg.FileName, ActiveSheet, version);
-            StatusMessage = $"Экспорт завершён ({version}): {dlg.FileName}";
+            if (dlg.FilterIndex == 3 || Path.GetExtension(dlg.FileName).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                _svgService.ExportSheet(dlg.FileName, ActiveSheet);
+                StatusMessage = $"Экспорт SVG завершён: {dlg.FileName}";
+            }
+            else
+            {
+                var version = dlg.FilterIndex == 2 ? DxfExportVersion.AutoCadR12 : DxfExportVersion.AutoCad2000;
+                _dxfService.ExportSheet(dlg.FileName, ActiveSheet, version);
+                StatusMessage = $"Экспорт завершён ({version}): {dlg.FileName}";
+            }
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Ошибка экспорта DXF:
-{ex.Message}", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"Ошибка экспорта:\n{ex.Message}", "NestFlow CNC", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -947,7 +1153,6 @@ public sealed partial class MainViewModel : ObservableObject
         PreflightIssues = Array.Empty<PreflightIssue>();
         GuideCurvePoints = Array.Empty<Point2D>();
 
-        // Включаем крупную рамку с большим окном + мелкую розетку, чтобы продемонстрировать вложение в пустоты!
         var demoParts = new List<PartDefinition>
         {
             CreateDemoFramePart("Вензель_Наличник_01", 460, 290, RotationMode.Locked0, qty: 2),
@@ -986,7 +1191,7 @@ public sealed partial class MainViewModel : ObservableObject
         _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
         RebuildToolpath(preserveStepIndex: false);
         RequestFitToSheet?.Invoke(this, EventArgs.Empty);
-        StatusMessage = "Загружен демо-набор (13 копий с мелкими вкладышами). Нажмите «Запустить автораскладку» или перейдите в «3. Маршрут».";
+        StatusMessage = "Загружен демо-набор (13 копий). Запустите раскладку или проверьте возврат в CorelDRAW.";
         _ = RunPreflightCheckAsync();
     }
 
@@ -998,18 +1203,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand]
     private void ZoomOut() => RequestZoomByFactor?.Invoke(this, 1.0 / 1.25);
-
-    [RelayCommand]
-    private void ImportFromCorelInfo()
-    {
-        StatusMessage = "Модуль прямой синхронизации с CorelDRAW (COM Late Binding) подключается на Фазе 4.";
-    }
-
-    [RelayCommand]
-    private void ExportToCorelInfo()
-    {
-        StatusMessage = "Возврат трансформаций и Z-порядка в CorelDRAW (BeginCommandGroup) подключается на Фазе 4.";
-    }
 
     [RelayCommand]
     private async Task RunCurrentStageActionAsync()
