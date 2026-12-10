@@ -1,38 +1,47 @@
-name: Build ScreenTranslator Portable
+name: Build NestFlow CNC (.exe)
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
         with:
-          python-version: '3.11'
+          dotnet-version: '8.0.x'
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+      - name: Restore NuGet dependencies
+        run: dotnet restore NestFlowCnc.csproj -r win-x64
 
-      - name: Build Portable EXE
-        run: |
-          pyinstaller --noconfirm --onefile --windowed --name "ScreenTranslatorPortable" `
-            --collect-all winocr `
-            --collect-all winsdk `
-            --hidden-import pynput.keyboard._win32 `
-            --hidden-import pynput.mouse._win32 `
-            main.py
+      - name: Build Release
+        run: dotnet build NestFlowCnc.csproj -c Release -r win-x64 --no-restore
 
-      - name: Upload Portable EXE
+      - name: Publish Single-File Self-Contained EXE
+        run: >
+          dotnet publish NestFlowCnc.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=None
+          -p:DebugSymbols=false
+          -o ./publish
+
+      - name: Upload NestFlowCNC.exe Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ScreenTranslatorPortable
-          path: dist/ScreenTranslatorPortable.exe
+          name: NestFlowCNC-win-x64
+          path: ./publish/NestFlowCNC.exe
+          if-no-files-found: error
