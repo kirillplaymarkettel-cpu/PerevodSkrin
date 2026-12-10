@@ -8,43 +8,99 @@ using NestFlowCnc.Core.Models;
 
 namespace NestFlowCnc.Core.Nesting;
 
+public sealed class NestingOptions
+{
+    public double PartGapMm { get; set; } = 8.0;
+    public bool AllowNestInHoles { get; set; } = true;
+    public int MaxNfpIterations { get; set; } = 10;
+    public double GridCellSizeMm { get; set; } = 4.0;
+}
+
+public sealed class NestingResult
+{
+    public List<SheetModel> Sheets { get; } = new();
+    public List<PartDefinition> UnplacedParts { get; } = new();
+    public int TotalRequestedCount { get; set; }
+    public int TotalPlacedCount { get; set; }
+    public double ElapsedMilliseconds { get; set; }
+    public string AlgorithmName { get; set; } = string.Empty;
+    public bool WasCancelled { get; set; }
+}
+
 public interface INestingEngine
 {
-    string Name { get; }
-    NestingAlgorithmType AlgorithmType { get; }
+    string DisplayName { get; }
 
     NestingResult Nest(
-        IReadOnlyList<PartDefinition> parts,
+        IReadOnlyList<PartDefinition> definitions,
         SheetModel sheetTemplate,
         NestingOptions options,
         IProgress<NestingProgress>? progress = null,
         CancellationToken ct = default);
 }
 
-internal sealed record PartInstanceTask(PartDefinition Definition, int CopyIndex);
+internal sealed record PartJob(PartDefinition Definition, int CopyIndex, double SortAreaMm2, double MaxDimMm);
 
 internal static class NestingHelpers
 {
-    public static List<PartInstanceTask> ExpandInstances(IReadOnlyList<PartDefinition> definitions)
+    public static List<PartJob> ExpandJobs(IReadOnlyList<PartDefinition> definitions)
     {
-        var list = new List<PartInstanceTask>();
+        var jobs = new List<PartJob>();
         foreach (var def in definitions)
         {
             if (def.OuterContour.Points.Count < 3) continue;
             int qty = Math.Max(1, def.Quantity);
+            var bounds = def.LocalBounds;
+            double maxDim = Math.Max(bounds.Width, bounds.Height);
+            double area = Math.Max(def.OuterContour.Area, bounds.Area * 0.5);
+
             for (int c = 0; c < qty; c++)
             {
-                list.Add(new PartInstanceTask(def, c));
+                jobs.Add(new PartJob(def, c, area, maxDim));
             }
         }
-        return list;
+
+        // Крупные детали всегда раскладываются первыми (Best-Fit Decreasing)
+        return jobs
+            .OrderByDescending(j => j.SortAreaMm2)
+            .ThenByDescending(j => j.MaxDimMm)
+            .ToList();
     }
 
-    public static SheetModel CloneSheetTemplate(SheetModel template, int sheetIndex)
+    public static double[] GetAllowedAngles(PartDefinition def, int maxAnglesCap = 24)
+    {
+        switch (def.RotationMode)
+        {
+            case RotationMode.Locked0:
+                return new[] { 0.0 };
+
+            case RotationMode.Grain180:
+                return new[] { 0.0, 180.0 };
+
+            case RotationMode.Free:
+            default:
+                double step = def.RotationStepDeg > 0.5 ? def.RotationStepDeg : 90.0;
+                int count = (int)Math.Round(360.0 / step);
+                if (count < 1) return new[] { 0.0 };
+                if (count > maxAnglesCap)
+                {
+                    // Ограничиваем число пробных углов при шаге 1°/5°, чтобы NFP/сетка оставались интерактивными
+                    step = 360.0 / maxAnglesCap;
+                    count = maxAnglesCap;
+                }
+
+                var angles = new double[count];
+                for (int i = 0; i < count; i++)
+                    angles[i] = Math.Round(i * step, 2);
+                return angles;
+        }
+    }
+
+    public static SheetModel CloneSheetTemplate(SheetModel template, int newIndex)
     {
         var sheet = new SheetModel
         {
-            Index = sheetIndex,
+            Index = newIndex,
             WidthMm = template.WidthMm,
             HeightMm = template.HeightMm,
             MarginLeftMm = template.MarginLeftMm,
@@ -54,46 +110,24 @@ internal static class NestingHelpers
             RemnantBoundary = template.RemnantBoundary?.Clone()
         };
 
-        foreach (var z in template.KeepOutZones)
+        // Прижимы первого листа переносим только на первый лист (на последующих пользователь расставляет отдельно)
+        if (newIndex == 0)
         {
-            sheet.KeepOutZones.Add(new KeepOutZone
+            foreach (var z in template.KeepOutZones)
             {
-                Label = z.Label,
-                Shape = z.Shape,
-                CenterX = z.CenterX,
-                CenterY = z.CenterY,
-                WidthMm = z.WidthMm,
-                HeightMm = z.HeightMm
-            });
+                sheet.KeepOutZones.Add(new KeepOutZone
+                {
+                    Label = z.Label,
+                    Shape = z.Shape,
+                    CenterX = z.CenterX,
+                    CenterY = z.CenterY,
+                    WidthMm = z.WidthMm,
+                    HeightMm = z.HeightMm
+                });
+            }
         }
 
         return sheet;
-    }
-
-    public static List<double> GetAllowedAngles(PartDefinition def, int maxAngleSamples = 16)
-    {
-        switch (def.RotationMode)
-        {
-            case RotationMode.Locked0:
-                return new List<double> { 0.0 };
-
-            case RotationMode.Grain180:
-                return new List<double> { 0.0, 180.0 };
-
-            case RotationMode.Free:
-            default:
-                double step = def.RotationStepDeg > 0.1 ? def.RotationStepDeg : 90.0;
-                int rawCount = Math.Max(1, (int)Math.Round(360.0 / step));
-
-                double effectiveStep = rawCount > maxAngleSamples ? 360.0 / maxAngleSamples : step;
-                var angles = new List<double>();
-                for (double a = 0; a < 360.0 - 1e-4; a += effectiveStep)
-                {
-                    angles.Add(Math.Round(a, 2));
-                }
-                if (angles.Count == 0) angles.Add(0.0);
-                return angles;
-        }
     }
 
     public static Paths64 BuildUsableContainer(SheetModel sheet)
@@ -104,136 +138,15 @@ internal static class NestingHelpers
         return new Paths64 { poly };
     }
 
-    public static List<(Rect2D Bounds, Paths64 Paths)> BuildKeepOutObstacles(SheetModel sheet)
+    public static Paths64 BuildKeepOutPaths(SheetModel sheet)
     {
-        var list = new List<(Rect2D, Paths64)>();
+        var paths = new Paths64();
         foreach (var zone in sheet.KeepOutZones)
         {
             var path = ClipperBridge.ToPath64(zone.ToPolygon());
             if (path.Count < 3) continue;
             if (Clipper.Area(path) < 0) path.Reverse();
-            list.Add((zone.GetBounds().Inflate(0.5), new Paths64 { path }));
-        }
-        return list;
-    }
-
-    public static bool IsPlacementValidExact(
-        PartDefinition candidateDef,
-        double offsetX,
-        double offsetY,
-        double angleDeg,
-        double partGapMm,
-        bool allowNestInHoles,
-        SheetModel sheet,
-        Paths64 usableContainer,
-        IReadOnlyList<(Rect2D Bounds, Paths64 Paths)> keepOuts,
-        IReadOnlyList<PlacedPartGeometry> placedGeoms)
-    {
-        var transform = new Transform2D(offsetX, offsetY, angleDeg);
-        var outerBounds = candidateDef.OuterContour.GetTransformedBounds(transform);
-
-        if (sheet.RemnantBoundary is not { Points.Count: >= 3 })
-        {
-            var ub = sheet.UsableBounds;
-            const double tol = 0.02;
-            if (outerBounds.MinX < ub.MinX - tol || outerBounds.MaxX > ub.MaxX + tol ||
-                outerBounds.MinY < ub.MinY - tol || outerBounds.MaxY > ub.MaxY + tol)
-            {
-                return false;
-            }
-        }
-        else
-        {
-            var worldOuter = new Paths64 { EnsureCcw(ClipperBridge.ToPath64(candidateDef.OuterContour, transform)) };
-            if (!ClipperBridge.IsFullyInside(worldOuter, usableContainer))
-                return false;
-        }
-
-        ClipperBridge.EnsurePartHaloCache(candidateDef, partGapMm);
-        var candHaloBounds = outerBounds.Inflate(partGapMm * 0.5 + 0.5);
-        Paths64? candHalo = null;
-
-        foreach (var (kBounds, kPaths) in keepOuts)
-        {
-            if (!candHaloBounds.Intersects(kBounds)) continue;
-            candHalo ??= TransformLocalPolysToPaths64(candidateDef.CachedLocalHaloPolygons, transform);
-            if (ClipperBridge.PolygonsOverlap(candHalo, kPaths))
-                return false;
-        }
-
-        foreach (var placed in placedGeoms)
-        {
-            if (!candHaloBounds.Intersects(placed.HaloBounds))
-                continue;
-
-            candHalo ??= TransformLocalPolysToPaths64(candidateDef.CachedLocalHaloPolygons, transform);
-
-            if (allowNestInHoles && placed.SafeHoleContainers.Count > 0)
-            {
-                bool fitsInsideAHole = false;
-                foreach (var holeSafe in placed.SafeHoleContainers)
-                {
-                    if (!holeSafe.Bounds.Intersects(candHaloBounds)) continue;
-                    if (ClipperBridge.IsFullyInside(candHalo, holeSafe.Paths))
-                    {
-                        fitsInsideAHole = true;
-                        break;
-                    }
-                }
-                if (fitsInsideAHole)
-                    continue;
-            }
-
-            if (ClipperBridge.PolygonsOverlap(candHalo, placed.HaloPaths))
-                return false;
-        }
-
-        return true;
-    }
-
-    public static PlacedPartGeometry BuildPlacedGeometry(PartPlacement placement, double partGapMm, bool buildHoleContainers)
-    {
-        ClipperBridge.EnsurePartHaloCache(placement.Definition, partGapMm);
-        var halo = ClipperBridge.GetWorldHaloPaths64(placement, partGapMm);
-        var bounds = placement.GetWorldBounds().Inflate(partGapMm * 0.5 + 0.5);
-
-        var safeHoles = new List<(Rect2D Bounds, Paths64 Paths)>();
-        if (buildHoleContainers && placement.Definition.Holes.Count > 0)
-        {
-            double halfGap = partGapMm * 0.5;
-            foreach (var hole in placement.Definition.Holes)
-            {
-                if (!hole.IsClosed || hole.Points.Count < 3 || hole.Area < 100.0)
-                    continue;
-
-                var hPath = EnsureCcw(ClipperBridge.ToPath64(hole, placement.Transform));
-                if (hPath.Count < 3) continue;
-
-                var eroded = halfGap > 1e-4
-                    ? ClipperBridge.InflateSingle(hPath, -halfGap, JoinType.Round, EndType.Polygon, arcToleranceMm: 0.25)
-                    : new Paths64 { hPath };
-
-                if (eroded.Count > 0 && ClipperBridge.AreaMm2(eroded) > 25.0)
-                {
-                    var pts = eroded.SelectMany(ClipperBridge.ToPoints2D);
-                    safeHoles.Add((Rect2D.FromPoints(pts), eroded));
-                }
-            }
-        }
-
-        return new PlacedPartGeometry(placement, bounds, halo, safeHoles);
-    }
-
-    public static Paths64 TransformLocalPolysToPaths64(List<List<Point2D>> localPolys, Transform2D transform)
-    {
-        var paths = new Paths64(localPolys.Count);
-        foreach (var poly in localPolys)
-        {
-            var path = new Path64(poly.Count);
-            foreach (var pt in poly)
-                path.Add(ClipperBridge.ToPoint64(transform.Apply(pt)));
-            if (path.Count >= 3)
-                paths.Add(EnsureCcw(path));
+            paths.Add(path);
         }
         return paths;
     }
@@ -244,10 +157,110 @@ internal static class NestingHelpers
             path.Reverse();
         return path;
     }
-}
 
-internal sealed record PlacedPartGeometry(
-    PartPlacement Placement,
-    Rect2D HaloBounds,
-    Paths64 HaloPaths,
-    List<(Rect2D Bounds, Paths64 Paths)> SafeHoleContainers);
+    /// <summary>
+    /// Попытка вложить мелкую деталь внутрь крупных выборок (дырочек) уже уложенных на листе деталей.
+    /// Гарантирует соблюдение зазора PartGapMm от стенки выборки и от других уже вложенных деталей.
+    /// </summary>
+    public static bool TryPlaceInsideExistingHoles(
+        PartJob job,
+        SheetModel sheet,
+        double partGapMm,
+        double[] angles,
+        Paths64 keepOutPaths,
+        List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths)> placedRecords,
+        out PartPlacement? placed)
+    {
+        placed = null;
+        double minHoleArea = job.Definition.OuterContour.Area * 1.15;
+
+        foreach (var hostRecord in placedRecords)
+        {
+            var host = hostRecord.Placement;
+            if (host.Definition.Holes.Count == 0) continue;
+
+            foreach (var holeWorldPts in host.GetWorldHolePoints())
+            {
+                var holePath = ClipperBridge.ToPath64(holeWorldPts);
+                if (holePath.Count < 3) continue;
+                EnsureCcw(holePath);
+
+                double holeArea = ClipperBridge.AreaMm2(holePath);
+                if (holeArea < minHoleArea) continue;
+
+                // Сжимаем выборку внутрь на PartGapMm, чтобы вложенная деталь соблюдала точный зазор от края дырки
+                var safeHoleContainer = ClipperBridge.InflateSingle(holePath, -partGapMm, JoinType.Round, EndType.Polygon, 0.2);
+                if (safeHoleContainer.Count == 0) continue;
+
+                var holeBounds = Rect2D.FromPoints(ClipperBridge.ToPoints2D(safeHoleContainer[0]));
+
+                foreach (double angle in angles)
+                {
+                    var rotOnly = new Transform2D(0, 0, angle);
+                    var localRotBounds = job.Definition.OuterContour.GetTransformedBounds(rotOnly);
+
+                    if (localRotBounds.Width > holeBounds.Width + 0.05 ||
+                        localRotBounds.Height > holeBounds.Height + 0.05)
+                        continue;
+
+                    // Пробуем центр выборки и 9-точечную сетку внутри safeHoleContainer
+                    var candidates = new List<Point2D> { holeBounds.Center };
+                    double stepX = Math.Max(4.0, (holeBounds.Width - localRotBounds.Width) * 0.25);
+                    double stepY = Math.Max(4.0, (holeBounds.Height - localRotBounds.Height) * 0.25);
+
+                    for (double x = holeBounds.MinX + localRotBounds.Width * 0.5; x <= holeBounds.MaxX - localRotBounds.Width * 0.5 + 0.1; x += stepX)
+                    {
+                        for (double y = holeBounds.MinY + localRotBounds.Height * 0.5; y <= holeBounds.MaxY - localRotBounds.Height * 0.5 + 0.1; y += stepY)
+                        {
+                            candidates.Add(new Point2D(x, y));
+                        }
+                    }
+
+                    foreach (var candCenter in candidates)
+                    {
+                        double ox = candCenter.X - localRotBounds.Center.X;
+                        double oy = candCenter.Y - localRotBounds.Center.Y;
+                        var transform = new Transform2D(ox, oy, angle);
+
+                        var tempPlacement = new PartPlacement(job.Definition, job.CopyIndex, sheet.Index)
+                        {
+                            OffsetX = ox,
+                            OffsetY = oy,
+                            AngleDeg = angle
+                        };
+
+                        var worldOuter = ClipperBridge.GetWorldOuterPaths64(tempPlacement, transform);
+                        if (!ClipperBridge.IsFullyInside(worldOuter, safeHoleContainer))
+                            continue;
+
+                        var worldHalo = ClipperBridge.GetWorldHaloPaths64(tempPlacement, partGapMm, transform);
+                        if (keepOutPaths.Count > 0 && ClipperBridge.PolygonsOverlap(worldHalo, keepOutPaths))
+                            continue;
+
+                        // Проверяем отсутствие коллизий с другими деталями (кроме самого контейнера-хозяина, внутри дырки которого мы лежим)
+                        var candHaloBounds = tempPlacement.GetWorldBounds().Inflate(partGapMm * 0.5 + 0.5);
+                        bool overlapsOther = false;
+                        foreach (var other in placedRecords)
+                        {
+                            if (other.Placement.Id == host.Id) continue;
+                            if (!candHaloBounds.Intersects(other.HaloBounds)) continue;
+                            if (ClipperBridge.PolygonsOverlap(worldHalo, other.HaloPaths))
+                            {
+                                overlapsOther = true;
+                                break;
+                            }
+                        }
+
+                        if (!overlapsOther)
+                        {
+                            placed = tempPlacement;
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+}

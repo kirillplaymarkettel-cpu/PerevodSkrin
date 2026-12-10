@@ -4,9 +4,9 @@
         xmlns:controls="clr-namespace:NestFlowCnc.UI.Controls"
         xmlns:conv="clr-namespace:NestFlowCnc.UI.Converters"
         xmlns:models="clr-namespace:NestFlowCnc.Core.Models"
-        Title="NestFlow CNC — Раскладка, маршрут реза и подготовка векторов под ЧПУ"
-        Width="1460" Height="900"
-        MinWidth="1150" MinHeight="700"
+        Title="NestFlow CNC — Раскладка, проверка векторов и маршрут ЧПУ"
+        Width="1480" Height="900"
+        MinWidth="1160" MinHeight="700"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgPrimaryBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
@@ -52,7 +52,7 @@
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Padding" Value="11,6" />
             <Setter Property="Margin" Value="3,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FontSize" Value="12" />
@@ -69,9 +69,6 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.45" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -162,6 +159,7 @@
             <RowDefinition Height="30" />
         </Grid.RowDefinitions>
 
+        <!-- ВЕРХНЯЯ ПАНЕЛЬ ИНСТРУМЕНТОВ -->
         <Border Grid.Row="0" Background="{DynamicResource BgPanelBrush}"
                 BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1"
                 Padding="12,0">
@@ -192,18 +190,21 @@
             </DockPanel>
         </Border>
 
+        <!-- ОСНОВНАЯ РАБОЧАЯ ОБЛАСТЬ -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="350" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
+            <!-- ЛЕВАЯ ПАНЕЛЬ АККОРДЕОНОВ -->
             <Border Grid.Column="0" Background="{DynamicResource BgPanelBrush}"
                     BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,1,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                     <StackPanel>
 
-                        <Expander Header="Pre-flight проверка (защита от брака)" IsExpanded="{Binding IsPreflightExpanded}" Style="{StaticResource SectionExpanderStyle}">
+                        <!-- Секция 0: Pre-flight Инспектор фрезы -->
+                        <Expander Header="Pre-flight проверка (защита от брака)" IsExpanded="{Binding IsPreflightStage, Mode=OneWay}" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
                                 <TextBlock Text="{Binding PreflightSummaryText}" TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,8" />
@@ -215,14 +216,14 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0" Content="Проверить" Style="{StaticResource AccentBtnStyle}"
-                                            Command="{Binding RunPreflightCheckCommand}" Margin="0" />
+                                            Command="{Binding RunPreflightCheckCommand}" Margin="0" IsEnabled="{Binding IsNotBusy}" />
                                     <Button Grid.Column="2" Content="Автолечение" ToolTip="Удалить дубликаты сегментов и сшить микроразрывы"
-                                            Style="{StaticResource TopBtnStyle}" Command="{Binding AutoFixPreflightCommand}" Margin="0" />
+                                            Style="{StaticResource TopBtnStyle}" Command="{Binding AutoFixPreflightCommand}" Margin="0" IsEnabled="{Binding IsNotBusy}" />
                                 </Grid>
 
                                 <ListBox ItemsSource="{Binding PreflightIssueItems}"
                                          SelectedItem="{Binding SelectedPreflightIssue}"
-                                         MaxHeight="150"
+                                         MaxHeight="155"
                                          Background="{DynamicResource BgInputBrush}"
                                          BorderBrush="{DynamicResource BorderBrushTheme}"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -246,6 +247,7 @@
                             </StackPanel>
                         </Expander>
 
+                        <!-- Секция 1: Лист и отступы -->
                         <Expander Header="Лист, отступы и прижимы" IsExpanded="True" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
                                 <TextBlock Text="Пресет материала" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,3" />
@@ -313,7 +315,8 @@
                             </StackPanel>
                         </Expander>
 
-                        <Expander Header="Фреза и 3 движка раскладки" IsExpanded="True" Style="{StaticResource SectionExpanderStyle}">
+                        <!-- Секция 2: Фреза и раскладка -->
+                        <Expander Header="Фреза и раскладка" IsExpanded="True" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
                                 <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
@@ -337,9 +340,9 @@
 
                                 <TextBlock Text="Алгоритм раскладки" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,6,0,3" />
                                 <StackPanel Margin="0,0,0,8">
-                                    <RadioButton Content="Быстро (Прямоугольники MaxRects)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
+                                    <RadioButton Content="Быстро (Прямоугольники)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                                  IsChecked="{Binding SelectedAlgorithm, Converter={StaticResource EnumEquals}, ConverterParameter=BoundingBox}" />
-                                    <RadioButton Content="Точно (Растровая сетка True-Shape)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
+                                    <RadioButton Content="Точно (Растровая сетка)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                                  IsChecked="{Binding SelectedAlgorithm, Converter={StaticResource EnumEquals}, ConverterParameter=GridTrueShape}" />
                                     <RadioButton Content="Максимум (Точный NFP Clipper2)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                                  IsChecked="{Binding SelectedAlgorithm, Converter={StaticResource EnumEquals}, ConverterParameter=NfpTrueShape}" />
@@ -350,21 +353,16 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" Content="▶ Запустить раскладку" Style="{StaticResource AccentBtnStyle}"
-                                            Command="{Binding RunNestingCommand}"
-                                            IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}" Margin="0" />
-                                    <Button Grid.Column="1" Content="■ Стоп" Style="{StaticResource DangerBtnStyle}"
-                                            Command="{Binding CancelOperationCommand}"
+                                    <Button Grid.Column="0" Content="{Binding PrimaryActionButtonText}" Style="{StaticResource AccentBtnStyle}"
+                                            Command="{Binding RunCurrentStageActionCommand}" IsEnabled="{Binding IsNotBusy}" Margin="0" />
+                                    <Button Grid.Column="1" Content="Стоп" Style="{StaticResource DangerBtnStyle}"
+                                            Command="{Binding CancelBackgroundWorkCommand}"
                                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="6,0,0,0" />
                                 </Grid>
-
-                                <ProgressBar Height="6" Minimum="0" Maximum="100" Value="{Binding OperationProgressPercent}"
-                                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
-                                             Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BgInputBrush}"
-                                             BorderThickness="0" Margin="0,6,0,0" />
                             </StackPanel>
                         </Expander>
 
+                        <!-- Секция 3: Выбранная деталь -->
                         <Expander Header="Выбранная деталь (копии, поворот и текстура)" IsExpanded="True" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
                                 <DockPanel Margin="0,0,0,6">
@@ -421,46 +419,34 @@
                             </StackPanel>
                         </Expander>
 
-                        <Expander Header="Маршрут реза и скорость станка" IsExpanded="{Binding IsToolpathExpanded}" Style="{StaticResource SectionExpanderStyle}">
+                        <!-- Секция 4: Маршрут и скорость станка -->
+                        <Expander Header="Маршрут и скорость станка" IsExpanded="{Binding IsToolpathStage, Mode=OneWay}" Style="{StaticResource SectionExpanderStyle}">
                             <StackPanel Margin="0,6,0,0">
-                                <TextBlock Text="Режим обхода деталей (внутри: строго Изнутри Наружу)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,3" />
+                                <TextBlock Text="Режим обхода деталей (всегда изнутри наружу)" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" Margin="0,0,0,3" />
                                 <RadioButton Content="Змейка по X" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                              IsChecked="{Binding SelectedSortMode, Converter={StaticResource EnumEquals}, ConverterParameter=SnakeX}" />
                                 <RadioButton Content="Змейка по Y" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                              IsChecked="{Binding SelectedSortMode, Converter={StaticResource EnumEquals}, ConverterParameter=SnakeY}" />
                                 <RadioButton Content="Ближайший сосед (TSP + 2-opt)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                              IsChecked="{Binding SelectedSortMode, Converter={StaticResource EnumEquals}, ConverterParameter=NearestNeighbor}" />
-                                <RadioButton Content="Ручная направляющая стрелка" Foreground="{DynamicResource VioletBrush}" Margin="0,2"
+                                <RadioButton Content="Ручная направляющая стрелка" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                              IsChecked="{Binding SelectedSortMode, Converter={StaticResource EnumEquals}, ConverterParameter=GuideCurve}" />
-                                <RadioButton Content="Ручная клик-нумерация (1 → 2 → 3...)" Foreground="{DynamicResource AccentBrush}" Margin="0,2"
+                                <RadioButton Content="Ручная клик-нумерация (1 → 2 → 3)" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2"
                                              IsChecked="{Binding SelectedSortMode, Converter={StaticResource EnumEquals}, ConverterParameter=Manual}" />
 
                                 <Grid Margin="0,6,0,4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="6" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ToggleButton Grid.Column="0" Content="✎ Нарисовать стрелку" IsChecked="{Binding IsDrawingGuideCurve}" Padding="6,4" />
-                                    <Button Grid.Column="2" Content="✕" ToolTip="Очистить стрелку" Style="{StaticResource TopBtnStyle}"
-                                            Command="{Binding ClearGuideCurveCommand}" Margin="0" />
-                                </Grid>
-
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="6" />
-                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <ToggleButton Grid.Column="0" Content="① Клик-нумерация" IsChecked="{Binding IsManualNumberingMode}" Padding="6,4" />
-                                    <Button Grid.Column="2" Content="Сброс" ToolTip="Сбросить ручной порядок" Style="{StaticResource TopBtnStyle}"
-                                            Command="{Binding ResetManualOrderCommand}" Margin="0" />
+                                    <ToggleButton Grid.Column="0" Content="✏ Стрелка пути" IsChecked="{Binding IsDrawingGuideCurveMode}" Padding="4,5" FontSize="11" />
+                                    <ToggleButton Grid.Column="2" Content="1·2·3 Нумерация" IsChecked="{Binding IsManualNumberingMode}" Padding="4,5" FontSize="11" />
                                 </Grid>
+                                <Button Content="Сбросить направляющую стрелку" Style="{StaticResource TopBtnStyle}"
+                                        Command="{Binding ClearGuideCurveCommand}" Margin="0,2,0,4" />
 
-                                <Button Content="Перестроить маршрут" Style="{StaticResource AccentBtnStyle}"
-                                        Command="{Binding RebuildToolpathNowCommand}" Margin="0,0,0,6" />
-
-                                <Separator Margin="0,6" Background="{DynamicResource BorderBrushTheme}" />
+                                <Separator Margin="0,8" Background="{DynamicResource BorderBrushTheme}" />
                                 <CheckBox Content="🔒 Стандартная скорость материала" IsChecked="{Binding UseStandardMaterialSpeed}" FontWeight="SemiBold" />
 
                                 <StackPanel IsEnabled="{Binding UseStandardMaterialSpeed, Converter={StaticResource InverseBool}}" Margin="0,4,0,0">
@@ -478,6 +464,7 @@
                 </ScrollViewer>
             </Border>
 
+            <!-- ПРАВАЯ ОБЛАСТЬ -->
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="34" />
@@ -485,6 +472,7 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
+                <!-- Панель выбора листов -->
                 <Border Grid.Row="0" Background="{DynamicResource BgPanelBrush}"
                         BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="8,0">
                     <DockPanel>
@@ -499,32 +487,35 @@
                             </ListBox.ItemsPanel>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" Padding="8,2" FontWeight="SemiBold" />
+                                    <Border CornerRadius="4" Padding="8,3" Margin="2,0" Background="{DynamicResource BgCardBrush}">
+                                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" />
+                                    </Border>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
                     </DockPanel>
                 </Border>
 
+                <!-- 2D Холст + Панель видимости + Плавающая подсказка управления -->
                 <Grid Grid.Row="1">
                     <controls:CncCanvasControl x:Name="CncCanvas"
                                                Sheet="{Binding ActiveSheet}"
                                                VisibilityState="{Binding VisibilityState}"
                                                PartGapMm="{Binding PartGapMm}"
-                                               BitDiameterMm="{Binding BitDiameterMm}"
                                                EnableCollisionStop="{Binding EnableCollisionStop}"
                                                PreflightIssues="{Binding PreflightIssues}"
                                                ToolpathSteps="{Binding ToolpathSteps}"
+                                               GuideCurvePoints="{Binding GuideCurvePoints}"
                                                ActiveStepIndex="{Binding ActiveStepIndex}"
                                                TrailWindowSize="{Binding TrailWindowSize}"
                                                TrailMode="{Binding TrailMode}"
                                                DimOutsideWindow="{Binding DimOutsideWindow}"
                                                IsPlacingKeepOut="{Binding IsPlacingKeepOut}"
-                                               IsDrawingGuideCurve="{Binding IsDrawingGuideCurve}"
+                                               IsDrawingGuideCurveMode="{Binding IsDrawingGuideCurveMode}"
                                                IsManualNumberingMode="{Binding IsManualNumberingMode}"
-                                               GuideCurvePoints="{Binding GuideCurvePoints}"
                                                RenderVersion="{Binding CanvasRenderVersion}" />
 
+                    <!-- Плавающая панель зума и подсказка горячих клавиш -->
                     <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="48,0,0,14"
                             Background="{DynamicResource BgPanelBrush}"
                             BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1"
@@ -533,12 +524,13 @@
                             <Button Content="−" Style="{StaticResource TopBtnStyle}" Padding="8,2" Command="{Binding ZoomOutCommand}" />
                             <Button Content="+" Style="{StaticResource TopBtnStyle}" Padding="8,2" Command="{Binding ZoomInCommand}" />
                             <Button Content="Вписать (F)" Style="{StaticResource TopBtnStyle}" Padding="8,2" Command="{Binding FitViewCommand}" />
-                            <TextBlock Text="ЛКМ — упор • Alt — обход • Ctrl+Колесо — поворот • Shift+ЛКМ — к шагу • ←/→ — шаги"
+                            <TextBlock Text="ЛКМ — двигать • Alt — сквозь • Ctrl+Колесо — поворот • Shift+ЛКМ — шаг реза • ←/→ — шаги"
                                        Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"
                                        VerticalAlignment="Center" Margin="10,0,4,0" />
                         </StackPanel>
                     </Border>
 
+                    <!-- Отдельная раскрывающаяся панель «Слои видимости» поверх холста -->
                     <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14"
                             Background="{DynamicResource BgPanelBrush}"
                             BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1"
@@ -611,6 +603,7 @@
                     </Border>
                 </Grid>
 
+                <!-- ИНТЕРАКТИВНЫЙ ТАЙМЛАЙН-ПЛЕЕР «ШЛЕЙФ / БРЕКЕТИНГ» (Этап «3. Маршрут») -->
                 <Border Grid.Row="2" Visibility="{Binding IsToolpathStage, Converter={StaticResource BoolToVis}}"
                         Background="{DynamicResource BgPanelBrush}"
                         BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,0"
@@ -621,63 +614,63 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
+                        <!-- Верхняя строка: транспорт, скорость, гранулярность и окно видимости -->
                         <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                            <!-- Транспорт плеера -->
                             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="|&lt;" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepToStartCommand}" ToolTip="В начало" />
-                                <Button Content="-1" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepBackwardCommand}" ToolTip="Предыдущий шаг (←)" />
-                                <Button Content="{Binding PlayPauseButtonText}" Style="{StaticResource AccentBtnStyle}" Padding="11,3" Command="{Binding TogglePlayPauseCommand}" ToolTip="Воспроизвести / Пауза" />
-                                <Button Content="+1" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepForwardCommand}" ToolTip="Следующий шаг (→)" />
-                                <Button Content="&gt;|" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepToEndCommand}" ToolTip="В конец" />
+                                <Button Content="|&lt;" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepFirstCommand}" ToolTip="В начало" />
+                                <Button Content="-1" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepPrevCommand}" ToolTip="Предыдущий шаг (←)" />
+                                <Button Content="{Binding PlayPauseButtonText}" Style="{StaticResource AccentBtnStyle}" Padding="12,3" Command="{Binding PlayPauseCommand}" ToolTip="Старт / Пауза" />
+                                <Button Content="+1" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepNextCommand}" ToolTip="Следующий шаг (→)" />
+                                <Button Content="&gt;|" Style="{StaticResource TopBtnStyle}" Padding="7,3" Command="{Binding StepLastCommand}" ToolTip="В конец" />
 
-                                <ComboBox ItemsSource="{Binding AvailablePlaybackSpeeds}" SelectedItem="{Binding PlaybackSpeed}"
-                                          Width="58" Margin="8,0,8,0" ToolTip="Скорость воспроизведения">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding StringFormat={}{0:0.#}x}" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
+                                <TextBlock Text="Скорость:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" Margin="10,0,4,0" />
+                                <ComboBox ItemsSource="{Binding PlaybackSpeeds}" SelectedItem="{Binding PlaybackSpeed}" Width="58" Padding="4,2" />
 
-                                <RadioButton Content="По контурам" GroupName="Granularity" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="4,0"
-                                             IsChecked="{Binding PlaybackGranularity, Converter={StaticResource EnumEquals}, ConverterParameter=ByContours}" />
-                                <RadioButton Content="По деталям" GroupName="Granularity" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="4,0,10,0"
-                                             IsChecked="{Binding PlaybackGranularity, Converter={StaticResource EnumEquals}, ConverterParameter=ByParts}" />
+                                <TextBlock Text="{Binding StepCounterText}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                           VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" />
                             </StackPanel>
 
+                            <!-- Справа: режим окна + пресеты N + приглушение фона -->
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton Content="Змейка" GroupName="TrailMode" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"
+                                <RadioButton Content="Контуры" GroupName="Granularity" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                             IsChecked="{Binding PlaybackGranularity, Converter={StaticResource EnumEquals}, ConverterParameter=ByContours}" />
+                                <RadioButton Content="Детали" GroupName="Granularity" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0"
+                                             IsChecked="{Binding PlaybackGranularity, Converter={StaticResource EnumEquals}, ConverterParameter=ByParts}" />
+
+                                <RadioButton Content="Змейка" GroupName="TrailModeGrp" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0"
                                              IsChecked="{Binding TrailMode, Converter={StaticResource EnumEquals}, ConverterParameter=Trail}" />
-                                <RadioButton Content="Брекетинг (±N)" GroupName="TrailMode" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                <RadioButton Content="Брекетинг (±N)" GroupName="TrailModeGrp" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"
                                              IsChecked="{Binding TrailMode, Converter={StaticResource EnumEquals}, ConverterParameter=Bracketing}" />
 
-                                <TextBlock Text="Окно N:" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="11" Margin="0,0,4,0" />
-                                <Button Content="1" Style="{StaticResource TopBtnStyle}" Padding="5,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="1" />
-                                <Button Content="3" Style="{StaticResource TopBtnStyle}" Padding="5,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="3" />
-                                <Button Content="7" Style="{StaticResource TopBtnStyle}" Padding="5,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="7" />
+                                <TextBlock Text="Окно N:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <Button Content="1" Style="{StaticResource TopBtnStyle}" Padding="6,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="1" />
+                                <Button Content="3" Style="{StaticResource TopBtnStyle}" Padding="6,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="3" />
+                                <Button Content="7" Style="{StaticResource TopBtnStyle}" Padding="6,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="7" />
                                 <Button Content="15" Style="{StaticResource TopBtnStyle}" Padding="5,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="15" />
-                                <Button Content="Все" Style="{StaticResource TopBtnStyle}" Padding="5,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="0" />
-                                <TextBox Text="{Binding TrailWindowSize, UpdateSourceTrigger=PropertyChanged}" Width="38" Margin="4,0,10,0" Padding="4,2" ToolTip="Произвольное N (0 = Все)" />
+                                <Button Content="Все" Style="{StaticResource TopBtnStyle}" Padding="6,2" Margin="1,0" Command="{Binding SetTrailWindowPresetCommand}" CommandParameter="0" />
+                                <TextBox Text="{Binding TrailWindowSize, UpdateSourceTrigger=PropertyChanged}" Width="40" Margin="4,0,10,0" Padding="4,2"
+                                         ToolTip="Произвольная ширина окна N (0 = Все)" />
 
                                 <CheckBox Content="Приглушать фон" IsChecked="{Binding DimOutsideWindow}" VerticalAlignment="Center" Margin="0" />
                             </StackPanel>
                         </DockPanel>
 
-                        <DockPanel Grid.Row="1">
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding TimelineStepLabel}" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource AccentBrush}" FontFamily="Consolas" FontSize="12" Margin="12,0,0,0" MinWidth="195" TextAlignment="Right" />
-                            <Slider Minimum="0"
-                                    Maximum="{Binding TimelineMaxIndex}"
-                                    Value="{Binding ActiveStepIndex, Mode=TwoWay}"
-                                    IsSnapToTickEnabled="True"
-                                    TickFrequency="1"
-                                    IsEnabled="{Binding HasToolpathSteps}"
-                                    VerticalAlignment="Center" />
-                        </DockPanel>
+                        <!-- Ползунок прогресса (Scrubber) -->
+                        <Slider Grid.Row="1"
+                                Minimum="0"
+                                Maximum="{Binding MaxStepIndex}"
+                                Value="{Binding ActiveStepIndex, Mode=TwoWay}"
+                                IsSnapToTickEnabled="True"
+                                TickFrequency="1"
+                                IsEnabled="{Binding HasToolpathSteps}"
+                                ToolTip="Перетащите ползунок или кликните Shift+ЛКМ по любому контуру на холсте" />
                     </Grid>
                 </Border>
             </Grid>
         </Grid>
 
+        <!-- НИЖНЯЯ СТАТУС-СТРОКА -->
         <Border Grid.Row="2" Background="{DynamicResource BgPanelBrush}"
                 BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,0" Padding="12,0">
             <DockPanel LastChildFill="True">

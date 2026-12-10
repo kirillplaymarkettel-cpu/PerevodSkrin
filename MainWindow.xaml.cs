@@ -18,10 +18,10 @@ public partial class MainWindow : Window
         CncCanvas.KeepOutZoneClicked += (_, pt) => _viewModel.AddKeepOutZoneAt(pt);
         CncCanvas.InteractionStatusChanged += (_, msg) => _viewModel.SetInteractionStatus(msg);
         CncCanvas.LayoutModified += (_, _) => _viewModel.OnCanvasLayoutModified();
-        CncCanvas.GuideCurveCompleted += (_, pts) => _viewModel.OnGuideCurveDrawn(pts);
-        CncCanvas.PartManualOrderClicked += (_, part) => _viewModel.OnPartManualOrderClicked(part);
-        CncCanvas.ToolpathStepJumpRequested += (_, idx) => _viewModel.JumpToToolpathStep(idx);
-        CncCanvas.StepDeltaKeyRequested += (_, delta) => _viewModel.StepByKeyboardDelta(delta);
+        CncCanvas.GuideCurveDrawn += (_, curve) => _viewModel.OnGuideCurveDrawn(curve);
+        CncCanvas.ManualNumberPartClicked += (_, part) => _viewModel.OnManualNumberPartClicked(part);
+        CncCanvas.StepJumpRequested += (_, idx) => _viewModel.JumpToToolpathStep(idx);
+        CncCanvas.KeyboardStepDeltaRequested += (_, delta) => _viewModel.StepTimelineByDelta(delta);
 
         _viewModel.RequestFitToSheet += (_, _) => CncCanvas.FitToSheet();
         _viewModel.RequestZoomByFactor += (_, factor) => CncCanvas.ZoomByFactor(factor);

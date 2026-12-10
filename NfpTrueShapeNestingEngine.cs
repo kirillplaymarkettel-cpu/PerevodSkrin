@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -11,426 +10,434 @@ using NestFlowCnc.Core.Models;
 namespace NestFlowCnc.Core.Nesting;
 
 /// <summary>
-/// Режим 3: Максимальная плотность (Точный NFP / IFP через Clipper2 MinkowskiSum + итеративный подбор порядка в фоне).
-/// Поддерживает кэширование пар NFP, вложение деталей в крупные пустоты, зоны саморезов, замки текстуры и отмену CancellationToken.
+/// Режим 3: «Максимум (Точный NFP)» — фигурная раскладка на основе No-Fit Polygon (Clipper.MinkowskiDiff)
+/// и Inner-Fit Polygon (IFP) с итеративным поиском перестановок в фоне и поддержкой отмены CancellationToken.
 /// </summary>
 public sealed class NfpTrueShapeNestingEngine : INestingEngine
 {
-    public string Name => "Максимум (Точный NFP Clipper2)";
-    public NestingAlgorithmType AlgorithmType => NestingAlgorithmType.NfpTrueShape;
-
-    private readonly ConcurrentDictionary<string, Paths64> _nfpPairCache = new();
-    private readonly ConcurrentDictionary<string, Path64> _simplifiedHaloCache = new();
+    public string DisplayName => "Максимум (Точный NFP)";
 
     public NestingResult Nest(
-        IReadOnlyList<PartDefinition> parts,
+        IReadOnlyList<PartDefinition> definitions,
         SheetModel sheetTemplate,
         NestingOptions options,
         IProgress<NestingProgress>? progress = null,
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        _nfpPairCache.Clear();
-        _simplifiedHaloCache.Clear();
+        var baseJobs = NestingHelpers.ExpandJobs(definitions);
 
-        foreach (var def in parts)
-            ClipperBridge.EnsurePartHaloCache(def, options.PartGapMm);
-
-        var baseInstances = NestingHelpers.ExpandInstances(parts);
-        int totalCount = baseInstances.Count;
-
-        if (totalCount == 0)
+        if (baseJobs.Count == 0)
         {
-            var empty = new NestingResult { AlgorithmName = Name, Elapsed = sw.Elapsed };
-            empty.Sheets.Add(NestingHelpers.CloneSheetTemplate(sheetTemplate, 0));
-            return empty;
+            return new NestingResult
+            {
+                AlgorithmName = DisplayName,
+                TotalRequestedCount = 0,
+                ElapsedMilliseconds = sw.Elapsed.TotalMilliseconds
+            };
         }
 
-        var orderings = BuildCandidateOrderings(baseInstances, Math.Clamp(options.MaxNfpIterations, 1, 16));
+        foreach (var def in definitions)
+            ClipperBridge.EnsurePartHaloCache(def, options.PartGapMm);
+
+        // Кэш упрощённых контуров для быстрого расчёта NFP через MinkowskiDiff
+        var nfpShapeCache = new Dictionary<(Guid PartId, double AngleDeg), Path64>();
 
         NestingResult? bestResult = null;
-        double bestObjective = double.PositiveInfinity;
-        bool wasCancelled = false;
+        double bestFitness = double.PositiveInfinity;
 
-        for (int iter = 0; iter < orderings.Count; iter++)
+        int iterations = Math.Clamp(options.MaxNfpIterations, 1, 12);
+        if (baseJobs.Count <= 2) iterations = 1;
+
+        var rng = new Random(42);
+        var orderVariants = BuildOrderVariants(baseJobs, iterations, rng);
+
+        for (int iter = 0; iter < orderVariants.Count; iter++)
         {
             if (ct.IsCancellationRequested)
             {
-                wasCancelled = true;
+                if (bestResult != null) bestResult.WasCancelled = true;
                 break;
             }
 
-            try
-            {
-                var candidate = RunSingleNfpPass(
-                    orderings[iter],
-                    sheetTemplate,
-                    options,
-                    iter + 1,
-                    orderings.Count,
-                    progress,
-                    ct);
+            var orderedJobs = orderVariants[iter];
+            var candidateResult = RunSingleNfpPass(
+                orderedJobs,
+                sheetTemplate,
+                options,
+                nfpShapeCache,
+                iter + 1,
+                orderVariants.Count,
+                progress,
+                ct);
 
-                double obj = EvaluateLayoutObjective(candidate);
-                if (bestResult == null || obj < bestObjective)
-                {
-                    bestObjective = obj;
-                    bestResult = candidate;
-                }
-
-                double bestFill = bestResult.Sheets.Count > 0 ? bestResult.Sheets[0].FillEfficiencyPercent : 0;
-                progress?.Report(new NestingProgress(
-                    ((iter + 1) * 100.0) / orderings.Count,
-                    $"NFP итерация {iter + 1}/{orderings.Count}: листов {bestResult.Sheets.Count}, лучший КПД листа 1 = {bestFill:0.1}%",
-                    bestResult.PlacedInstances,
-                    totalCount,
-                    bestResult.Sheets.Count,
-                    bestFill));
-            }
-            catch (OperationCanceledException)
+            double fitness = EvaluateFitness(candidateResult);
+            if (bestResult == null || fitness < bestFitness)
             {
-                wasCancelled = true;
-                break;
+                bestFitness = fitness;
+                bestResult = candidateResult;
             }
         }
 
-        bestResult ??= new NestingResult { AlgorithmName = Name };
-        if (bestResult.Sheets.Count == 0)
-            bestResult.Sheets.Add(NestingHelpers.CloneSheetTemplate(sheetTemplate, 0));
-
-        bestResult.WasCancelled = wasCancelled;
-        bestResult.Elapsed = sw.Elapsed;
+        bestResult ??= new NestingResult { AlgorithmName = DisplayName, TotalRequestedCount = baseJobs.Count };
+        bestResult.ElapsedMilliseconds = sw.Elapsed.TotalMilliseconds;
         return bestResult;
     }
 
     private NestingResult RunSingleNfpPass(
-        List<PartInstanceTask> orderedTasks,
+        List<PartJob> jobs,
         SheetModel sheetTemplate,
         NestingOptions options,
-        int iterIndex,
-        int totalIters,
+        Dictionary<(Guid, double), Path64> nfpShapeCache,
+        int iterationIndex,
+        int totalIterations,
         IProgress<NestingProgress>? progress,
         CancellationToken ct)
     {
-        var passResult = new NestingResult { AlgorithmName = Name };
-        var remaining = new List<PartInstanceTask>(orderedTasks);
+        var result = new NestingResult
+        {
+            TotalRequestedCount = jobs.Count,
+            AlgorithmName = DisplayName
+        };
+
+        var remaining = new List<PartJob>(jobs);
         int sheetIdx = 0;
         int placedTotal = 0;
-        int totalTasks = orderedTasks.Count;
 
-        while (remaining.Count > 0)
+        while (remaining.Count > 0 && sheetIdx < 32)
         {
             ct.ThrowIfCancellationRequested();
 
             var sheet = NestingHelpers.CloneSheetTemplate(sheetTemplate, sheetIdx);
+            var usable = sheet.UsableBounds;
             var usableContainer = NestingHelpers.BuildUsableContainer(sheet);
-            var keepOuts = NestingHelpers.BuildKeepOutObstacles(sheet);
-            var placedGeoms = new List<PlacedPartGeometry>();
+            var keepOutPaths = NestingHelpers.BuildKeepOutPaths(sheet);
 
-            var nextRemaining = new List<PartInstanceTask>();
+            var placedRecords = new List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths, Path64 NfpPoly)>();
+            var holeHelperRecords = new List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths)>();
+
+            var nextRemaining = new List<PartJob>();
             int placedOnThisSheet = 0;
 
-            foreach (var task in remaining)
+            foreach (var job in remaining)
             {
                 ct.ThrowIfCancellationRequested();
+                var angles = NestingHelpers.GetAllowedAngles(job.Definition, maxAnglesCap: 8);
 
-                var angles = NestingHelpers.GetAllowedAngles(task.Definition, maxAngleSamples: 8);
-                bool foundBest = false;
+                // 1) Приоритет: вложение мелкой детали внутрь крупных пустот уже уложенных деталей
+                if (options.AllowNestInHoles && holeHelperRecords.Count > 0 &&
+                    NestingHelpers.TryPlaceInsideExistingHoles(job, sheet, options.PartGapMm, angles, keepOutPaths, holeHelperRecords, out var holePlaced) &&
+                    holePlaced != null)
+                {
+                    var halo = ClipperBridge.GetWorldHaloPaths64(holePlaced, options.PartGapMm);
+                    var hBounds = holePlaced.GetWorldBounds().Inflate(options.PartGapMm * 0.5 + 0.5);
+                    var nfpPoly = GetOrCreateNfpPath(job.Definition, holePlaced.AngleDeg, options.PartGapMm, nfpShapeCache);
+                    var worldNfp = TranslatePath(nfpPoly, holePlaced.OffsetX, holePlaced.OffsetY);
+
+                    sheet.Placements.Add(holePlaced);
+                    placedRecords.Add((holePlaced, hBounds, halo, worldNfp));
+                    holeHelperRecords.Add((holePlaced, hBounds, halo));
+
+                    placedOnThisSheet++;
+                    placedTotal++;
+                    progress?.Report(new NestingProgress(placedTotal, jobs.Count, sheetIdx + 1,
+                        $"NFP [{iterationIndex}/{totalIterations}] • Лист {sheetIdx + 1}: вложено в выборку ({placedTotal}/{jobs.Count})"));
+                    continue;
+                }
+
+                PartPlacement? bestPlacement = null;
+                Paths64? bestHalo = null;
+                Path64? bestWorldNfpPoly = null;
                 double bestScore = double.PositiveInfinity;
-                double bestX = 0, bestY = 0, bestAngle = 0;
 
                 foreach (double angle in angles)
                 {
                     ct.ThrowIfCancellationRequested();
 
-                    var candidates = GenerateNfpCandidates(
-                        task.Definition,
-                        angle,
-                        options,
-                        sheet,
-                        keepOuts,
-                        placedGeoms);
+                    var rotOnly = new Transform2D(0, 0, angle);
+                    var rotOuterBounds = job.Definition.OuterContour.GetTransformedBounds(rotOnly);
 
-                    candidates.Sort((a, b) =>
+                    if (rotOuterBounds.Width > usable.Width + 0.05 ||
+                        rotOuterBounds.Height > usable.Height + 0.05)
+                        continue;
+
+                    // Построение Inner-Fit Polygon (IFP) допустимых позиций центра детали внутри листа
+                    double ifpMinX = usable.MinX - rotOuterBounds.MinX;
+                    double ifpMaxX = usable.MaxX - rotOuterBounds.MaxX;
+                    double ifpMinY = usable.MinY - rotOuterBounds.MinY;
+                    double ifpMaxY = usable.MaxY - rotOuterBounds.MaxY;
+                    if (ifpMinX > ifpMaxX + 0.05 || ifpMinY > ifpMaxY + 0.05) continue;
+
+                    var ifpRect = new Rect2D(ifpMinX, ifpMinY, ifpMaxX, ifpMaxY);
+                    var ifpPoly = BuildRectPath64(ifpRect);
+                    var ifpPaths = new Paths64 { ifpPoly };
+
+                    var movingNfpLocal = GetOrCreateNfpPath(job.Definition, angle, options.PartGapMm, nfpShapeCache);
+
+                    // Собираем запрещённую область (объединение NFP от всех уложенных деталей и зон саморезов)
+                    var forbiddenNfps = new Paths64();
+
+                    foreach (var rec in placedRecords)
                     {
-                        double sa = a.X + a.Y * 0.14;
-                        double sb = b.X + b.Y * 0.14;
-                        return sa.CompareTo(sb);
-                    });
-
-                    int checkedCount = 0;
-                    foreach (var cand in candidates)
-                    {
-                        double score = cand.X + cand.Y * 0.14;
-                        if (score >= bestScore)
-                            break;
-
-                        if (++checkedCount > 240)
-                            break;
-
-                        if (NestingHelpers.IsPlacementValidExact(
-                                task.Definition, cand.X, cand.Y, angle,
-                                options.PartGapMm, options.AllowNestInHoles,
-                                sheet, usableContainer, keepOuts, placedGeoms))
+                        var pairNfp = Clipper.MinkowskiDiff(movingNfpLocal, rec.NfpPoly, isClosed: true);
+                        foreach (var p in pairNfp)
                         {
-                            bestScore = score;
-                            bestX = cand.X;
-                            bestY = cand.Y;
-                            bestAngle = angle;
-                            foundBest = true;
-                            break;
+                            if (p.Count >= 3) forbiddenNfps.Add(p);
                         }
+                    }
+
+                    foreach (var kp in keepOutPaths)
+                    {
+                        var kpNfp = Clipper.MinkowskiDiff(movingNfpLocal, kp, isClosed: true);
+                        foreach (var p in kpNfp)
+                        {
+                            if (p.Count >= 3) forbiddenNfps.Add(p);
+                        }
+                    }
+
+                    // Вычисляем допустимые вершины: Feasible = IFP \ Union(NFP_i)
+                    Paths64 feasibleRegions = forbiddenNfps.Count > 0
+                        ? Clipper.Difference(ifpPaths, forbiddenNfps, FillRule.NonZero)
+                        : ifpPaths;
+
+                    var candidatePositions = ExtractCandidatePoints(feasibleRegions, ifpRect);
+
+                    // Выбираем лучшую позицию (минимальный правый край X + плотное прижатие к низу Y)
+                    foreach (var pt in candidatePositions)
+                    {
+                        double rightEdge = pt.X + rotOuterBounds.MaxX;
+                        double topEdge = pt.Y + rotOuterBounds.MaxY;
+                        double score = rightEdge * 1.0 + pt.Y * 0.45 + topEdge * 0.15;
+                        if (score >= bestScore) continue;
+
+                        var candidate = new PartPlacement(job.Definition, job.CopyIndex, sheetIdx)
+                        {
+                            OffsetX = pt.X,
+                            OffsetY = pt.Y,
+                            AngleDeg = angle
+                        };
+
+                        // Железная проверка нулевого наложения по полным контурам Clipper2
+                        if (!VerifyExactPlacement(candidate, options.PartGapMm, usable, sheet.RemnantBoundary != null, usableContainer, keepOutPaths, placedRecords, out var candHalo))
+                            continue;
+
+                        bestScore = score;
+                        bestPlacement = candidate;
+                        bestHalo = candHalo;
+                        bestWorldNfpPoly = TranslatePath(movingNfpLocal, pt.X, pt.Y);
+                        break; // candidatePositions уже отсортированы по X/Y
                     }
                 }
 
-                if (foundBest)
+                if (bestPlacement != null && bestHalo != null && bestWorldNfpPoly != null)
                 {
-                    var placement = new PartPlacement(task.Definition, task.CopyIndex, sheetIdx)
-                    {
-                        OffsetX = bestX,
-                        OffsetY = bestY,
-                        AngleDeg = bestAngle
-                    };
-                    sheet.Placements.Add(placement);
-                    placedGeoms.Add(NestingHelpers.BuildPlacedGeometry(placement, options.PartGapMm, options.AllowNestInHoles));
+                    var hBounds = bestPlacement.GetWorldBounds().Inflate(options.PartGapMm * 0.5 + 0.5);
+                    sheet.Placements.Add(bestPlacement);
+                    placedRecords.Add((bestPlacement, hBounds, bestHalo, bestWorldNfpPoly));
+                    holeHelperRecords.Add((bestPlacement, hBounds, bestHalo));
+
                     placedOnThisSheet++;
                     placedTotal++;
-
-                    double iterBase = ((iterIndex - 1) * 100.0) / totalIters;
-                    double iterSpan = 100.0 / totalIters;
-                    double pct = iterBase + iterSpan * (placedTotal / (double)Math.Max(1, totalTasks));
-                    progress?.Report(new NestingProgress(
-                        pct,
-                        $"NFP ({iterIndex}/{totalIters}): Лист {sheetIdx + 1}, уложено {placedTotal}/{totalTasks}",
-                        placedTotal, totalTasks, sheetIdx + 1, sheet.FillEfficiencyPercent));
+                    progress?.Report(new NestingProgress(placedTotal, jobs.Count, sheetIdx + 1,
+                        $"NFP [{iterationIndex}/{totalIterations}] • Лист {sheetIdx + 1}: уложено {placedTotal}/{jobs.Count}"));
                 }
                 else
                 {
-                    nextRemaining.Add(task);
+                    nextRemaining.Add(job);
                 }
             }
 
             if (placedOnThisSheet == 0)
             {
-                if (passResult.Sheets.Count == 0)
-                    passResult.Sheets.Add(sheet);
-                passResult.UnplacedInstances = nextRemaining.Count;
+                foreach (var u in nextRemaining)
+                    result.UnplacedParts.Add(u.Definition);
+                if (result.Sheets.Count == 0)
+                    result.Sheets.Add(sheet);
                 break;
             }
 
-            passResult.Sheets.Add(sheet);
+            result.Sheets.Add(sheet);
             remaining = nextRemaining;
             sheetIdx++;
         }
 
-        passResult.PlacedInstances = placedTotal;
-        return passResult;
-    }
-
-    private List<Point2D> GenerateNfpCandidates(
-        PartDefinition movingDef,
-        double movingAngleDeg,
-        NestingOptions options,
-        SheetModel sheet,
-        IReadOnlyList<(Rect2D Bounds, Paths64 Paths)> keepOuts,
-        IReadOnlyList<PlacedPartGeometry> placedGeoms)
-    {
-        var result = new List<Point2D>();
-        var rotBounds = movingDef.OuterContour.GetTransformedBounds(new Transform2D(0, 0, movingAngleDeg));
-        var ub = sheet.RemnantBoundary is { Points.Count: >= 3 }
-            ? sheet.RemnantBoundary.GetBounds()
-            : sheet.UsableBounds;
-
-        double ifpMinX = ub.MinX - rotBounds.MinX;
-        double ifpMaxX = ub.MaxX - rotBounds.MaxX;
-        double ifpMinY = ub.MinY - rotBounds.MinY;
-        double ifpMaxY = ub.MaxY - rotBounds.MaxY;
-
-        if (ifpMinX > ifpMaxX + 0.05 || ifpMinY > ifpMaxY + 0.05)
-            return result;
-
-        var ifpRectPath = ClipperBridge.ToPath64(new[]
-        {
-            new Point2D(ifpMinX, ifpMinY),
-            new Point2D(ifpMaxX, ifpMinY),
-            new Point2D(ifpMaxX, ifpMaxY),
-            new Point2D(ifpMinX, ifpMaxY)
-        });
-        var ifpPaths = new Paths64 { NestingHelpers.EnsureCcw(ifpRectPath) };
-
-        result.Add(new Point2D(ifpMinX, ifpMinY));
-        result.Add(new Point2D(ifpMinX, ifpMaxY));
-
-        if (options.AllowNestInHoles && placedGeoms.Count > 0)
-        {
-            double movingArea = movingDef.OuterContour.Area;
-            foreach (var host in placedGeoms)
-            {
-                foreach (var hole in host.SafeHoleContainers)
-                {
-                    if (hole.Bounds.Area < movingArea * 1.05) continue;
-                    if (rotBounds.Width > hole.Bounds.Width || rotBounds.Height > hole.Bounds.Height) continue;
-
-                    double cx = hole.Bounds.Center.X - rotBounds.Center.X;
-                    double cy = hole.Bounds.Center.Y - rotBounds.Center.Y;
-                    result.Add(new Point2D(cx, cy));
-                    result.Add(new Point2D(hole.Bounds.MinX - rotBounds.MinX, hole.Bounds.MinY - rotBounds.MinY));
-                }
-            }
-        }
-
-        if (placedGeoms.Count == 0 && keepOuts.Count == 0)
-            return result;
-
-        var movingHaloLocal = GetSimplifiedRotatedHalo(movingDef, movingAngleDeg, options.PartGapMm);
-        if (movingHaloLocal.Count < 3)
-            return result;
-
-        var forbiddenRegions = new Paths64();
-
-        foreach (var placed in placedGeoms)
-        {
-            var nfpLocal = GetOrComputePartPairNfp(
-                placed.Placement.Definition, placed.Placement.AngleDeg,
-                movingDef, movingAngleDeg,
-                options.PartGapMm, movingHaloLocal);
-
-            long tx = (long)Math.Round(placed.Placement.OffsetX * GeometryConstants.ClipperScale);
-            long ty = (long)Math.Round(placed.Placement.OffsetY * GeometryConstants.ClipperScale);
-
-            foreach (var p in nfpLocal)
-            {
-                var translated = new Path64(p.Count);
-                foreach (var v in p)
-                    translated.Add(new Point64(v.X + tx, v.Y + ty));
-                forbiddenRegions.Add(translated);
-            }
-        }
-
-        foreach (var (_, kPaths) in keepOuts)
-        {
-            foreach (var kp in kPaths)
-            {
-                var nfpZone = ComputeMinkowskiNfp(kp, movingHaloLocal);
-                forbiddenRegions.AddRange(nfpZone);
-            }
-        }
-
-        var feasible = Clipper.Difference(ifpPaths, forbiddenRegions, FillRule.NonZero);
-
-        foreach (var path in feasible)
-        {
-            foreach (var pt64 in path)
-            {
-                result.Add(ClipperBridge.ToPoint2D(pt64));
-            }
-        }
-
+        result.TotalPlacedCount = placedTotal;
         return result;
     }
 
-    private Paths64 GetOrComputePartPairNfp(
-        PartDefinition stationaryDef,
-        double stationaryAngleDeg,
-        PartDefinition movingDef,
-        double movingAngleDeg,
-        double partGapMm,
-        Path64 movingHaloLocal)
+    private static List<List<PartJob>> BuildOrderVariants(List<PartJob> baseJobs, int count, Random rng)
     {
-        string key = $"{stationaryDef.Id:N}_{stationaryAngleDeg:0.#}|{movingDef.Id:N}_{movingAngleDeg:0.#}|{partGapMm:0.##}";
-        return _nfpPairCache.GetOrAdd(key, _ =>
+        var variants = new List<List<PartJob>> { new(baseJobs) };
+
+        if (count >= 2)
         {
-            var statHalo = GetSimplifiedRotatedHalo(stationaryDef, stationaryAngleDeg, partGapMm);
-            if (statHalo.Count < 3) return new Paths64();
-            return ComputeMinkowskiNfp(statHalo, movingHaloLocal);
-        });
-    }
-
-    private static Paths64 ComputeMinkowskiNfp(Path64 stationaryA, Path64 movingB)
-    {
-        var negB = new Path64(movingB.Count);
-        for (int i = 0; i < movingB.Count; i++)
-            negB.Add(new Point64(-movingB[i].X, -movingB[i].Y));
-
-        NestingHelpers.EnsureCcw(negB);
-        var sum = Clipper.MinkowskiSum(negB, stationaryA, isClosed: true);
-        if (sum.Count == 0) return sum;
-
-        var unified = Clipper.Union(sum, FillRule.NonZero);
-        return ClipperBridge.Inflate(unified, 0.08, JoinType.Miter, EndType.Polygon, arcToleranceMm: 0.2);
-    }
-
-    private Path64 GetSimplifiedRotatedHalo(PartDefinition def, double angleDeg, double partGapMm)
-    {
-        string key = $"{def.Id:N}_{angleDeg:0.#}_{partGapMm:0.##}";
-        return _simplifiedHaloCache.GetOrAdd(key, _ =>
+            variants.Add(baseJobs.OrderByDescending(j => j.MaxDimMm).ThenByDescending(j => j.SortAreaMm2).ToList());
+        }
+        if (count >= 3)
         {
-            ClipperBridge.EnsurePartHaloCache(def, partGapMm);
-            var localPts = def.CachedLocalHaloPolygons.Count > 0
-                ? def.CachedLocalHaloPolygons.OrderByDescending(p => new Contour { Points = p }.Area).First()
-                : def.OuterContour.Points;
+            variants.Add(baseJobs.OrderByDescending(j => j.Definition.LocalBounds.Height).ThenByDescending(j => j.SortAreaMm2).ToList());
+        }
 
-            var t = new Transform2D(0, 0, angleDeg);
-            var raw = new Path64(localPts.Count);
-            foreach (var p in localPts)
-                raw.Add(ClipperBridge.ToPoint64(t.Apply(p)));
-
-            NestingHelpers.EnsureCcw(raw);
-            var simplified = Clipper.SimplifyPath(raw, 0.6 * GeometryConstants.ClipperScale, isClosedPath: true);
-            return simplified.Count >= 3 ? NestingHelpers.EnsureCcw(simplified) : raw;
-        });
-    }
-
-    private static List<List<PartInstanceTask>> BuildCandidateOrderings(List<PartInstanceTask> source, int count)
-    {
-        var list = new List<List<PartInstanceTask>>
+        for (int i = variants.Count; i < count; i++)
         {
-            source.OrderByDescending(t => t.Definition.OuterContour.Area).ToList()
-        };
-
-        if (count <= 1 || source.Count <= 2) return list;
-
-        list.Add(source.OrderByDescending(t => Math.Max(t.Definition.LocalBounds.Width, t.Definition.LocalBounds.Height)).ToList());
-
-        if (count <= 2) return list;
-
-        list.Add(source.OrderByDescending(t => t.Definition.OuterContour.Perimeter).ToList());
-
-        var rng = new Random(42);
-        var baseOrder = list[0];
-        for (int i = list.Count; i < count; i++)
-        {
-            var mutated = new List<PartInstanceTask>(baseOrder);
-            int swaps = Math.Max(1, mutated.Count / 3);
+            var mutated = new List<PartJob>(baseJobs);
+            // Локальные перестановки (Simulated Annealing / Genetic swap) с сохранением приоритета крупных деталей
+            int swaps = Math.Max(2, mutated.Count / 3);
             for (int s = 0; s < swaps; s++)
             {
                 int a = rng.Next(mutated.Count);
-                int b = rng.Next(mutated.Count);
+                int b = Math.Clamp(a + rng.Next(-3, 4), 0, mutated.Count - 1);
                 (mutated[a], mutated[b]) = (mutated[b], mutated[a]);
             }
-            list.Add(mutated);
+            variants.Add(mutated);
         }
 
-        return list;
+        return variants;
     }
 
-    private static double EvaluateLayoutObjective(NestingResult res)
+    private static double EvaluateFitness(NestingResult res)
     {
-        double unplacedPenalty = res.UnplacedInstances * 1_000_000_000.0;
-        double sheetsPenalty = res.Sheets.Count * 10_000_000.0;
-
-        double compactness = 0;
+        // Чем меньше значение — тем лучше раскладка: меньше неуложенных, меньше листов, короче занятая длина X последнего листа
+        double penaltyUnplaced = res.UnplacedParts.Count * 1_000_000.0;
+        double sheetsPenalty = res.Sheets.Count * 50_000.0;
+        double lastSheetSpan = 0.0;
         if (res.Sheets.Count > 0)
         {
             var last = res.Sheets[^1];
-            if (last.Placements.Count > 0)
+            foreach (var p in last.Placements)
+                lastSheetSpan = Math.Max(lastSheetSpan, p.GetWorldBounds().MaxX);
+        }
+
+        return penaltyUnplaced + sheetsPenalty + lastSheetSpan;
+    }
+
+    private static Path64 GetOrCreateNfpPath(
+        PartDefinition def,
+        double angleDeg,
+        double partGapMm,
+        Dictionary<(Guid, double), Path64> cache)
+    {
+        var key = (def.Id, angleDeg);
+        if (cache.TryGetValue(key, out var cached))
+            return cached;
+
+        ClipperBridge.EnsurePartHaloCache(def, partGapMm);
+        var rot = new Transform2D(0, 0, angleDeg);
+
+        // Берём внешний полигон ореола (с лёгким упрощением 0.35 мм для быстрого MinkowskiDiff без потери формы)
+        var bestLocal = def.CachedLocalHaloPolygons
+            .OrderByDescending(p => p.Count)
+            .FirstOrDefault() ?? def.OuterContour.Points;
+
+        var p64 = new Path64(bestLocal.Count);
+        foreach (var pt in bestLocal)
+            p64.Add(ClipperBridge.ToPoint64(rot.Apply(pt)));
+
+        NestingHelpers.EnsureCcw(p64);
+        var simplified = Clipper.SimplifyPath(p64, 0.35 * GeometryConstants.ClipperScale, isClosedPath: true);
+        if (simplified.Count >= 3) p64 = NestingHelpers.EnsureCcw(simplified);
+
+        cache[key] = p64;
+        return p64;
+    }
+
+    private static Path64 TranslatePath(Path64 localPath, double dxMm, double dyMm)
+    {
+        long dx = (long)Math.Round(dxMm * GeometryConstants.ClipperScale);
+        long dy = (long)Math.Round(dyMm * GeometryConstants.ClipperScale);
+        var result = new Path64(localPath.Count);
+        foreach (var p in localPath)
+            result.Add(new Point64(p.X + dx, p.Y + dy));
+        return result;
+    }
+
+    private static Path64 BuildRectPath64(Rect2D r)
+    {
+        return new Path64
+        {
+            ClipperBridge.ToPoint64(new Point2D(r.MinX, r.MinY)),
+            ClipperBridge.ToPoint64(new Point2D(r.MaxX, r.MinY)),
+            ClipperBridge.ToPoint64(new Point2D(r.MaxX, r.MaxY)),
+            ClipperBridge.ToPoint64(new Point2D(r.MinX, r.MaxY))
+        };
+    }
+
+    private static List<Point2D> ExtractCandidatePoints(Paths64 feasibleRegions, Rect2D ifpRect)
+    {
+        var points = new List<Point2D>();
+        foreach (var path in feasibleRegions)
+        {
+            for (int i = 0; i < path.Count; i++)
             {
-                double maxX = last.Placements.Max(p => p.GetWorldBounds().MaxX);
-                double maxY = last.Placements.Max(p => p.GetWorldBounds().MaxY);
-                compactness = maxX * 100.0 + maxY * 15.0;
+                var pt = ClipperBridge.ToPoint2D(path[i]);
+                // Небольшой сдвиг на 0.05 мм внутрь IFP предотвращает граничный шум при точной проверке
+                double clampedX = Math.Clamp(pt.X, ifpRect.MinX, ifpRect.MaxX);
+                double clampedY = Math.Clamp(pt.Y, ifpRect.MinY, ifpRect.MaxY);
+                points.Add(new Point2D(clampedX, clampedY));
             }
         }
 
-        return unplacedPenalty + sheetsPenalty + compactness;
+        // Сортируем кандидатов: сначала самые левые и нижние (Bottom-Left Fill)
+        points.Sort((a, b) =>
+        {
+            double sa = a.X + a.Y * 0.45;
+            double sb = b.X + b.Y * 0.45;
+            return sa.CompareTo(sb);
+        });
+
+        // Удаляем слишком близкие дубликаты кандидатов (< 0.5 мм)
+        var dedup = new List<Point2D>(Math.Min(points.Count, 120));
+        foreach (var pt in points)
+        {
+            if (dedup.Count == 0 || dedup[^1].DistanceSquaredTo(pt) > 0.25)
+                dedup.Add(pt);
+            if (dedup.Count >= 140) break;
+        }
+
+        return dedup;
+    }
+
+    private static bool VerifyExactPlacement(
+        PartPlacement candidate,
+        double partGapMm,
+        Rect2D usableBounds,
+        bool hasRemnant,
+        Paths64 usableContainer,
+        Paths64 keepOutPaths,
+        List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths, Path64 NfpPoly)> placedRecords,
+        out Paths64 haloPaths)
+    {
+        haloPaths = new Paths64();
+        var outerBounds = candidate.GetWorldBounds();
+        const double edgeTol = 0.05;
+
+        if (!hasRemnant)
+        {
+            if (outerBounds.MinX < usableBounds.MinX - edgeTol ||
+                outerBounds.MaxX > usableBounds.MaxX + edgeTol ||
+                outerBounds.MinY < usableBounds.MinY - edgeTol ||
+                outerBounds.MaxY > usableBounds.MaxY + edgeTol)
+                return false;
+        }
+        else
+        {
+            var outer = ClipperBridge.GetWorldOuterPaths64(candidate);
+            if (!ClipperBridge.IsFullyInside(outer, usableContainer))
+                return false;
+        }
+
+        haloPaths = ClipperBridge.GetWorldHaloPaths64(candidate, partGapMm);
+        if (keepOutPaths.Count > 0 && ClipperBridge.PolygonsOverlap(haloPaths, keepOutPaths))
+            return false;
+
+        var candHaloBounds = outerBounds.Inflate(partGapMm * 0.5 + 0.5);
+        foreach (var other in placedRecords)
+        {
+            if (!candHaloBounds.Intersects(other.HaloBounds)) continue;
+            if (ClipperBridge.PolygonsOverlap(haloPaths, other.HaloPaths))
+                return false;
+        }
+
+        return true;
     }
 }

@@ -1,157 +1,178 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
+using Clipper2Lib;
 using NestFlowCnc.Core.Geometry;
 using NestFlowCnc.Core.Models;
 
 namespace NestFlowCnc.Core.Nesting;
 
 /// <summary>
-/// Режим 2: Точная фигурная раскладка на растровой сетке (True-Shape Grid).
-/// Учитывает реальные выемки, скосы, зоны саморезов и автоматически вкладывает
-/// мелкие детали внутрь крупных пустот, с финальной точной проверкой через Clipper2.
+/// Режим 2: «Точно (Сетка)» — быстрая фигурная раскладка по растровой сетке занятости
+/// с финальной геометрической верификацией через Clipper2 (гарантия нулевых пересечений).
 /// </summary>
 public sealed class GridTrueShapeNestingEngine : INestingEngine
 {
-    public string Name => "Точно (Растровая сетка)";
-    public NestingAlgorithmType AlgorithmType => NestingAlgorithmType.GridTrueShape;
+    public string DisplayName => "Точно (Сетка)";
 
     public NestingResult Nest(
-        IReadOnlyList<PartDefinition> parts,
+        IReadOnlyList<PartDefinition> definitions,
         SheetModel sheetTemplate,
         NestingOptions options,
         IProgress<NestingProgress>? progress = null,
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var result = new NestingResult { AlgorithmName = Name };
+        var jobs = NestingHelpers.ExpandJobs(definitions);
+        var result = new NestingResult
+        {
+            TotalRequestedCount = jobs.Count,
+            AlgorithmName = DisplayName
+        };
 
-        var queue = NestingHelpers.ExpandInstances(parts)
-            .OrderByDescending(t => t.Definition.OuterContour.Area)
-            .ThenByDescending(t => t.Definition.LocalBounds.Width + t.Definition.LocalBounds.Height)
-            .ToList();
-
-        foreach (var def in parts)
+        foreach (var def in definitions)
             ClipperBridge.EnsurePartHaloCache(def, options.PartGapMm);
 
-        int totalCount = queue.Count;
-        int placedTotal = 0;
-        var remaining = new List<PartInstanceTask>(queue);
+        // Адаптивный размер ячейки сетки: баланс между скоростью и плотностью (~250..420 ячеек по длинной стороне)
+        double maxSheetDim = Math.Max(sheetTemplate.WidthMm, sheetTemplate.HeightMm);
+        double cellSize = Math.Clamp(Math.Max(options.GridCellSizeMm, maxSheetDim / 340.0), 2.5, 10.0);
+
+        var remaining = new List<PartJob>(jobs);
         int sheetIdx = 0;
+        int placedTotal = 0;
 
-        var ub = sheetTemplate.UsableBounds;
-        double maxSide = Math.Max(ub.Width, ub.Height);
-        double cellMm = Math.Clamp(Math.Max(options.GridResolutionMm, maxSide / 420.0), 2.5, 8.0);
-
-        while (remaining.Count > 0)
+        while (remaining.Count > 0 && sheetIdx < 32)
         {
             ct.ThrowIfCancellationRequested();
 
             var sheet = NestingHelpers.CloneSheetTemplate(sheetTemplate, sheetIdx);
+            var usable = sheet.UsableBounds;
             var usableContainer = NestingHelpers.BuildUsableContainer(sheet);
-            var keepOuts = NestingHelpers.BuildKeepOutObstacles(sheet);
-            var placedGeoms = new List<PlacedPartGeometry>();
+            var keepOutPaths = NestingHelpers.BuildKeepOutPaths(sheet);
 
-            var grid = new OccupancyGrid(sheet, cellMm);
-            var nextRemaining = new List<PartInstanceTask>();
+            int gridW = Math.Max(1, (int)Math.Floor(usable.Width / cellSize));
+            int gridH = Math.Max(1, (int)Math.Floor(usable.Height / cellSize));
+            var sheetGrid = new bool[gridW * gridH];
+
+            // Запрещаем области вне делового обрезка и зоны саморезов в растровой сетке
+            if (sheet.RemnantBoundary is { Points.Count: >= 3 })
+            {
+                var remPath = ClipperBridge.ToPath64(sheet.RemnantBoundary.Points);
+                for (int gy = 0; gy < gridH; gy++)
+                {
+                    double wy = usable.MinY + (gy + 0.5) * cellSize;
+                    for (int gx = 0; gx < gridW; gx++)
+                    {
+                        double wx = usable.MinX + (gx + 0.5) * cellSize;
+                        if (Clipper.PointInPolygon(ClipperBridge.ToPoint64(new Point2D(wx, wy)), remPath) == PointInPolygonResult.IsOutside)
+                            sheetGrid[gy * gridW + gx] = true;
+                    }
+                }
+            }
+
+            foreach (var kp in keepOutPaths)
+                MarkPolygonOnGrid(sheetGrid, gridW, gridH, usable.MinX, usable.MinY, cellSize, kp, padCells: 1);
+
+            var placedRecords = new List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths)>();
+            var nextRemaining = new List<PartJob>();
             int placedOnThisSheet = 0;
 
-            foreach (var task in remaining)
+            foreach (var job in remaining)
             {
                 ct.ThrowIfCancellationRequested();
+                var angles = NestingHelpers.GetAllowedAngles(job.Definition, maxAnglesCap: 8);
 
-                var angles = NestingHelpers.GetAllowedAngles(task.Definition, maxAngleSamples: 8);
-                bool found = false;
+                // 1) Попытка вложить внутрь крупных пустот
+                if (options.AllowNestInHoles && placedRecords.Count > 0 &&
+                    NestingHelpers.TryPlaceInsideExistingHoles(job, sheet, options.PartGapMm, angles, keepOutPaths, placedRecords, out var holePlaced) &&
+                    holePlaced != null)
+                {
+                    sheet.Placements.Add(holePlaced);
+                    var halo = ClipperBridge.GetWorldHaloPaths64(holePlaced, options.PartGapMm);
+                    placedRecords.Add((holePlaced, holePlaced.GetWorldBounds().Inflate(options.PartGapMm * 0.5 + 0.5), halo));
+                    placedOnThisSheet++;
+                    placedTotal++;
+                    progress?.Report(new NestingProgress(placedTotal, jobs.Count, sheetIdx + 1, $"Сетка • Лист {sheetIdx + 1}: вложено в выборку ({placedTotal}/{jobs.Count})"));
+                    continue;
+                }
+
+                PartPlacement? bestPlacement = null;
+                Paths64? bestHalo = null;
                 double bestScore = double.PositiveInfinity;
-                double bestX = 0, bestY = 0, bestAngle = 0;
 
                 foreach (double angle in angles)
                 {
                     ct.ThrowIfCancellationRequested();
-
-                    var mask = PartMask.Build(task.Definition, angle, options.PartGapMm, cellMm);
-                    if (mask.WidthCells > grid.Cols || mask.HeightCells > grid.Rows)
+                    var mask = RasterizePartHalo(job.Definition, angle, options.PartGapMm, cellSize);
+                    if (mask.WidthCells == 0 || mask.HeightCells == 0 || mask.WidthCells > gridW || mask.HeightCells > gridH)
                         continue;
 
-                    int maxGx = grid.Cols - mask.WidthCells;
-                    int maxGy = grid.Rows - mask.HeightCells;
+                    // Поиск самой плотной позиции снизу-слева по растровой маске
+                    int maxGx = gridW - mask.WidthCells;
+                    int maxGy = gridH - mask.HeightCells;
+                    bool foundForAngle = false;
 
-                    for (int gx = 0; gx <= maxGx; gx++)
+                    for (int gx = 0; gx <= maxGx && !foundForAngle; gx++)
                     {
-                        double approxX = grid.OriginX + gx * cellMm - mask.LocalMinX;
-                        if (approxX > bestScore) break;
-
                         for (int gy = 0; gy <= maxGy; gy++)
                         {
-                            double score = approxX + (gy * cellMm) * 0.12;
-                            if (score >= bestScore) continue;
+                            double roughScore = (gx * cellSize) + (gy * cellSize) * 1.15;
+                            if (roughScore >= bestScore) continue;
 
-                            if (!grid.CanFit(mask, gx, gy))
+                            if (!CanPlaceMask(sheetGrid, gridW, gx, gy, mask))
                                 continue;
 
-                            double candX = grid.OriginX + gx * cellMm - mask.LocalMinX;
-                            double candY = grid.OriginY + gy * cellMm - mask.LocalMinY;
+                            double worldMinX = usable.MinX + gx * cellSize;
+                            double worldMinY = usable.MinY + gy * cellSize;
+                            double ox = worldMinX - mask.RotOuterBounds.MinX;
+                            double oy = worldMinY - mask.RotOuterBounds.MinY;
 
-                            if (!NestingHelpers.IsPlacementValidExact(
-                                    task.Definition, candX, candY, angle,
-                                    options.PartGapMm, options.AllowNestInHoles,
-                                    sheet, usableContainer, keepOuts, placedGeoms))
+                            // Точная доводка к левой/нижней границе и финальная верификация через Clipper2
+                            var candidate = new PartPlacement(job.Definition, job.CopyIndex, sheetIdx)
                             {
+                                OffsetX = ox,
+                                OffsetY = oy,
+                                AngleDeg = angle
+                            };
+
+                            if (!VerifyExactPlacement(candidate, options.PartGapMm, usable, sheet.RemnantBoundary != null, usableContainer, keepOutPaths, placedRecords, out var candHalo))
                                 continue;
-                            }
 
-                            (candX, candY) = NudgeBottomLeft(
-                                task.Definition, candX, candY, angle,
-                                options.PartGapMm, options.AllowNestInHoles,
-                                sheet, usableContainer, keepOuts, placedGeoms, cellMm);
-
-                            double refinedScore = candX + candY * 0.12;
-                            if (refinedScore < bestScore)
-                            {
-                                bestScore = refinedScore;
-                                bestX = candX;
-                                bestY = candY;
-                                bestAngle = angle;
-                                found = true;
-                            }
-
+                            bestScore = roughScore;
+                            bestPlacement = candidate;
+                            bestHalo = candHalo;
+                            foundForAngle = true;
                             break;
                         }
                     }
                 }
 
-                if (found)
+                if (bestPlacement != null && bestHalo != null)
                 {
-                    var placement = new PartPlacement(task.Definition, task.CopyIndex, sheetIdx)
-                    {
-                        OffsetX = bestX,
-                        OffsetY = bestY,
-                        AngleDeg = bestAngle
-                    };
-                    sheet.Placements.Add(placement);
-                    placedGeoms.Add(NestingHelpers.BuildPlacedGeometry(placement, options.PartGapMm, options.AllowNestInHoles));
-                    grid.StampPart(placement, options.PartGapMm, options.AllowNestInHoles);
+                    sheet.Placements.Add(bestPlacement);
+                    var hBounds = bestPlacement.GetWorldBounds().Inflate(options.PartGapMm * 0.5 + 0.5);
+                    placedRecords.Add((bestPlacement, hBounds, bestHalo));
+
+                    foreach (var hp in bestHalo)
+                        MarkPolygonOnGrid(sheetGrid, gridW, gridH, usable.MinX, usable.MinY, cellSize, hp, padCells: 0);
 
                     placedOnThisSheet++;
                     placedTotal++;
-                    progress?.Report(new NestingProgress(
-                        totalCount > 0 ? (placedTotal * 100.0) / totalCount : 100.0,
-                        $"Растровая сетка ({cellMm:0.#} мм): Лист {sheetIdx + 1}, размещено {placedTotal}/{totalCount}",
-                        placedTotal, totalCount, sheetIdx + 1, sheet.FillEfficiencyPercent));
+                    progress?.Report(new NestingProgress(placedTotal, jobs.Count, sheetIdx + 1, $"Сетка • Лист {sheetIdx + 1}: уложено {placedTotal}/{jobs.Count}"));
                 }
                 else
                 {
-                    nextRemaining.Add(task);
+                    nextRemaining.Add(job);
                 }
             }
 
             if (placedOnThisSheet == 0)
             {
+                foreach (var u in nextRemaining)
+                    result.UnplacedParts.Add(u.Definition);
                 if (result.Sheets.Count == 0)
                     result.Sheets.Add(sheet);
-                result.UnplacedInstances = nextRemaining.Count;
                 break;
             }
 
@@ -160,196 +181,149 @@ public sealed class GridTrueShapeNestingEngine : INestingEngine
             sheetIdx++;
         }
 
-        result.PlacedInstances = placedTotal;
-        result.Elapsed = sw.Elapsed;
+        result.TotalPlacedCount = placedTotal;
+        result.ElapsedMilliseconds = sw.Elapsed.TotalMilliseconds;
         return result;
     }
 
-    private static (double X, double Y) NudgeBottomLeft(
-        PartDefinition def,
-        double x,
-        double y,
-        double angle,
-        double partGapMm,
-        bool allowNestInHoles,
-        SheetModel sheet,
-        Clipper2Lib.Paths64 usableContainer,
-        IReadOnlyList<(Rect2D Bounds, Clipper2Lib.Paths64 Paths)> keepOuts,
-        IReadOnlyList<PlacedPartGeometry> placedGeoms,
-        double initialStep)
-    {
-        double step = initialStep * 0.5;
-        while (step >= 0.4)
-        {
-            bool moved = false;
-            if (NestingHelpers.IsPlacementValidExact(def, x - step, y, angle, partGapMm, allowNestInHoles, sheet, usableContainer, keepOuts, placedGeoms))
-            {
-                x -= step;
-                moved = true;
-            }
-            if (NestingHelpers.IsPlacementValidExact(def, x, y - step, angle, partGapMm, allowNestInHoles, sheet, usableContainer, keepOuts, placedGeoms))
-            {
-                y -= step;
-                moved = true;
-            }
-            if (!moved) step *= 0.5;
-        }
-        return (x, y);
-    }
-
-    private sealed class PartMask
+    private sealed class RasterMask
     {
         public int WidthCells { get; init; }
         public int HeightCells { get; init; }
-        public double LocalMinX { get; init; }
-        public double LocalMinY { get; init; }
+        public Rect2D RotOuterBounds { get; init; }
         public List<(int Dx, int Dy)> OccupiedOffsets { get; } = new();
+    }
 
-        public static PartMask Build(PartDefinition def, double angleDeg, double partGapMm, double cellMm)
+    private static RasterMask RasterizePartHalo(PartDefinition def, double angleDeg, double partGapMm, double cellSize)
+    {
+        var rotTransform = new Transform2D(0, 0, angleDeg);
+        var rotOuterBounds = def.OuterContour.GetTransformedBounds(rotTransform);
+        double halfGap = partGapMm * 0.5;
+
+        var haloPaths = new Paths64();
+        foreach (var localPoly in def.CachedLocalHaloPolygons)
         {
-            var t = new Transform2D(0, 0, angleDeg);
-            var bounds = def.OuterContour.GetTransformedBounds(t);
-            double halfGap = partGapMm * 0.5;
-            var inflated = bounds.Inflate(halfGap);
+            var p64 = new Path64(localPoly.Count);
+            foreach (var pt in localPoly)
+                p64.Add(ClipperBridge.ToPoint64(rotTransform.Apply(pt)));
+            if (p64.Count >= 3) haloPaths.Add(p64);
+        }
 
-            int w = Math.Max(1, (int)Math.Ceiling(inflated.Width / cellMm));
-            int h = Math.Max(1, (int)Math.Ceiling(inflated.Height / cellMm));
+        int wCells = Math.Max(1, (int)Math.Ceiling(rotOuterBounds.Width / cellSize));
+        int hCells = Math.Max(1, (int)Math.Ceiling(rotOuterBounds.Height / cellSize));
 
-            var haloPolys = new List<Contour>();
-            foreach (var hp in def.CachedLocalHaloPolygons)
+        var mask = new RasterMask
+        {
+            WidthCells = wCells,
+            HeightCells = hCells,
+            RotOuterBounds = rotOuterBounds
+        };
+
+        for (int dy = 0; dy < hCells; dy++)
+        {
+            double ly = rotOuterBounds.MinY + (dy + 0.5) * cellSize;
+            for (int dx = 0; dx < wCells; dx++)
             {
-                var c = new Contour { IsClosed = true, Points = hp.Select(p => t.Apply(p)).ToList() };
-                haloPolys.Add(c);
-            }
+                double lx = rotOuterBounds.MinX + (dx + 0.5) * cellSize;
+                var pt64 = ClipperBridge.ToPoint64(new Point2D(lx, ly));
 
-            var mask = new PartMask
-            {
-                WidthCells = w,
-                HeightCells = h,
-                LocalMinX = bounds.MinX,
-                LocalMinY = bounds.MinY
-            };
-
-            for (int y = 0; y < h; y++)
-            {
-                double wy = inflated.MinY + (y + 0.5) * cellMm;
-                for (int x = 0; x < w; x++)
+                foreach (var hp in haloPaths)
                 {
-                    double wx = inflated.MinX + (x + 0.5) * cellMm;
-                    var pt = new Point2D(wx, wy);
-                    if (haloPolys.Any(c => c.ContainsPoint(pt)))
+                    if (Clipper.PointInPolygon(pt64, hp) != PointInPolygonResult.IsOutside)
                     {
-                        mask.OccupiedOffsets.Add((x, y));
+                        mask.OccupiedOffsets.Add((dx, dy));
+                        break;
                     }
                 }
             }
+        }
 
-            if (mask.OccupiedOffsets.Count == 0)
-                mask.OccupiedOffsets.Add((w / 2, h / 2));
+        // Если деталь очень узкая и не попала в центры ячеек, добавляем хотя бы центр
+        if (mask.OccupiedOffsets.Count == 0 && halfGap >= 0)
+            mask.OccupiedOffsets.Add((wCells / 2, hCells / 2));
 
-            return mask;
+        return mask;
+    }
+
+    private static bool CanPlaceMask(bool[] grid, int gridW, int gx, int gy, RasterMask mask)
+    {
+        foreach (var (dx, dy) in mask.OccupiedOffsets)
+        {
+            if (grid[(gy + dy) * gridW + (gx + dx)])
+                return false;
+        }
+        return true;
+    }
+
+    private static void MarkPolygonOnGrid(
+        bool[] grid,
+        int gridW,
+        int gridH,
+        double originX,
+        double originY,
+        double cellSize,
+        Path64 poly,
+        int padCells)
+    {
+        var bounds = Rect2D.FromPoints(ClipperBridge.ToPoints2D(poly));
+        int minGx = Math.Clamp((int)Math.Floor((bounds.MinX - originX) / cellSize) - padCells, 0, gridW - 1);
+        int maxGx = Math.Clamp((int)Math.Ceiling((bounds.MaxX - originX) / cellSize) + padCells, 0, gridW - 1);
+        int minGy = Math.Clamp((int)Math.Floor((bounds.MinY - originY) / cellSize) - padCells, 0, gridH - 1);
+        int maxGy = Math.Clamp((int)Math.Ceiling((bounds.MaxY - originY) / cellSize) + padCells, 0, gridH - 1);
+
+        for (int gy = minGy; gy <= maxGy; gy++)
+        {
+            double wy = originY + (gy + 0.5) * cellSize;
+            for (int gx = minGx; gx <= maxGx; gx++)
+            {
+                double wx = originX + (gx + 0.5) * cellSize;
+                if (Clipper.PointInPolygon(ClipperBridge.ToPoint64(new Point2D(wx, wy)), poly) != PointInPolygonResult.IsOutside)
+                    grid[gy * gridW + gx] = true;
+            }
         }
     }
 
-    private sealed class OccupancyGrid
+    private static bool VerifyExactPlacement(
+        PartPlacement candidate,
+        double partGapMm,
+        Rect2D usableBounds,
+        bool hasRemnant,
+        Paths64 usableContainer,
+        Paths64 keepOutPaths,
+        List<(PartPlacement Placement, Rect2D HaloBounds, Paths64 HaloPaths)> placedRecords,
+        out Paths64 haloPaths)
     {
-        private readonly bool[] _cells;
-        public int Cols { get; }
-        public int Rows { get; }
-        public double OriginX { get; }
-        public double OriginY { get; }
-        private readonly double _cellMm;
+        haloPaths = new Paths64();
+        var outerBounds = candidate.GetWorldBounds();
+        const double edgeTol = 0.02;
 
-        public OccupancyGrid(SheetModel sheet, double cellMm)
+        if (!hasRemnant)
         {
-            _cellMm = cellMm;
-            var ub = sheet.UsableBounds;
-            OriginX = ub.MinX;
-            OriginY = ub.MinY;
-            Cols = Math.Max(1, (int)Math.Ceiling(ub.Width / cellMm));
-            Rows = Math.Max(1, (int)Math.Ceiling(ub.Height / cellMm));
-            _cells = new bool[Cols * Rows];
-
-            if (sheet.RemnantBoundary is { Points.Count: >= 3 } remnant)
-            {
-                for (int y = 0; y < Rows; y++)
-                {
-                    double wy = OriginY + (y + 0.5) * cellMm;
-                    for (int x = 0; x < Cols; x++)
-                    {
-                        double wx = OriginX + (x + 0.5) * cellMm;
-                        if (!remnant.ContainsPoint(new Point2D(wx, wy)))
-                            _cells[y * Cols + x] = true;
-                    }
-                }
-            }
-
-            foreach (var zone in sheet.KeepOutZones)
-            {
-                var poly = new Contour { IsClosed = true, Points = zone.ToPolygon() };
-                var zb = zone.GetBounds().Inflate(cellMm);
-                MarkContour(poly, zb, occupied: true);
-            }
-        }
-
-        public bool CanFit(PartMask mask, int gx, int gy)
-        {
-            if (gx < 0 || gy < 0 || gx + mask.WidthCells > Cols || gy + mask.HeightCells > Rows)
+            if (outerBounds.MinX < usableBounds.MinX - edgeTol ||
+                outerBounds.MaxX > usableBounds.MaxX + edgeTol ||
+                outerBounds.MinY < usableBounds.MinY - edgeTol ||
+                outerBounds.MaxY > usableBounds.MaxY + edgeTol)
                 return false;
-
-            foreach (var (dx, dy) in mask.OccupiedOffsets)
-            {
-                if (_cells[(gy + dy) * Cols + (gx + dx)])
-                    return false;
-            }
-            return true;
         }
-
-        public void StampPart(PartPlacement placement, double partGapMm, bool leaveHolesFree)
+        else
         {
-            var haloPolys = placement.GetWorldHaloPolygons();
-            foreach (var hp in haloPolys)
-            {
-                var c = new Contour { IsClosed = true, Points = hp };
-                MarkContour(c, c.GetBounds(), occupied: true);
-            }
-
-            if (leaveHolesFree && placement.Definition.Holes.Count > 0)
-            {
-                double halfGap = partGapMm * 0.5;
-                foreach (var hole in placement.Definition.Holes)
-                {
-                    if (!hole.IsClosed || hole.Area < 100.0) continue;
-                    var hPath = NestingHelpers.EnsureCcw(ClipperBridge.ToPath64(hole, placement.Transform));
-                    var eroded = ClipperBridge.InflateSingle(hPath, -halfGap, Clipper2Lib.JoinType.Round, Clipper2Lib.EndType.Polygon, 0.25);
-                    foreach (var ep in eroded)
-                    {
-                        var c = new Contour { IsClosed = true, Points = ClipperBridge.ToPoints2D(ep) };
-                        MarkContour(c, c.GetBounds(), occupied: false);
-                    }
-                }
-            }
+            var outer = ClipperBridge.GetWorldOuterPaths64(candidate);
+            if (!ClipperBridge.IsFullyInside(outer, usableContainer))
+                return false;
         }
 
-        private void MarkContour(Contour contour, Rect2D bounds, bool occupied)
+        haloPaths = ClipperBridge.GetWorldHaloPaths64(candidate, partGapMm);
+        if (keepOutPaths.Count > 0 && ClipperBridge.PolygonsOverlap(haloPaths, keepOutPaths))
+            return false;
+
+        var candHaloBounds = outerBounds.Inflate(partGapMm * 0.5 + 0.5);
+        foreach (var other in placedRecords)
         {
-            int minX = Math.Clamp((int)Math.Floor((bounds.MinX - OriginX) / _cellMm), 0, Cols - 1);
-            int maxX = Math.Clamp((int)Math.Ceiling((bounds.MaxX - OriginX) / _cellMm), 0, Cols - 1);
-            int minY = Math.Clamp((int)Math.Floor((bounds.MinY - OriginY) / _cellMm), 0, Rows - 1);
-            int maxY = Math.Clamp((int)Math.Ceiling((bounds.MaxY - OriginY) / _cellMm), 0, Rows - 1);
-
-            for (int y = minY; y <= maxY; y++)
-            {
-                double wy = OriginY + (y + 0.5) * _cellMm;
-                for (int x = minX; x <= maxX; x++)
-                {
-                    double wx = OriginX + (x + 0.5) * _cellMm;
-                    if (contour.ContainsPoint(new Point2D(wx, wy)))
-                    {
-                        _cells[y * Cols + x] = occupied;
-                    }
-                }
-            }
+            if (!candHaloBounds.Intersects(other.HaloBounds)) continue;
+            if (ClipperBridge.PolygonsOverlap(haloPaths, other.HaloPaths))
+                return false;
         }
+
+        return true;
     }
 }

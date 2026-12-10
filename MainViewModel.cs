@@ -25,17 +25,15 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly DxfService _dxfService = new();
     private readonly PreflightValidator _preflightValidator = new();
     private readonly CollisionSolver _collisionSolver = new();
-    private readonly ToolpathPlanner _toolpathPlanner = new();
+    private readonly ToolpathEngine _toolpathEngine = new();
 
     private readonly INestingEngine _bboxEngine = new BoundingBoxNestingEngine();
     private readonly INestingEngine _gridEngine = new GridTrueShapeNestingEngine();
     private readonly INestingEngine _nfpEngine = new NfpTrueShapeNestingEngine();
 
     private readonly DispatcherTimer _playbackTimer;
-    private readonly List<Guid> _manualOrderIds = new();
-
-    private CancellationTokenSource? _preflightCts;
-    private CancellationTokenSource? _nestingCts;
+    private CancellationTokenSource? _workerCts;
+    private int _manualNextOrder = 1;
 
     public ObservableCollection<MaterialPreset> MaterialPresets { get; } = new(MaterialPreset.CreateDefaults());
     public ObservableCollection<SheetModel> Sheets { get; } = new();
@@ -46,21 +44,36 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private bool _isDarkTheme = true;
     [ObservableProperty] private bool _isVisibilityPanelExpanded = true;
-    [ObservableProperty] private bool _isPreflightExpanded = false;
-    [ObservableProperty] private bool _isToolpathExpanded = false;
-
-    [ObservableProperty] private bool _isBusy;
-    [ObservableProperty] private double _operationProgressPercent;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotBusy))]
+    private bool _isBusy;
+
+    public bool IsNotBusy => !IsBusy;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPreflightStage))]
+    [NotifyPropertyChangedFor(nameof(IsNestingStage))]
     [NotifyPropertyChangedFor(nameof(IsToolpathStage))]
+    [NotifyPropertyChangedFor(nameof(PrimaryActionButtonText))]
     private WorkflowStage _currentStage = WorkflowStage.Nesting;
 
+    public bool IsPreflightStage => CurrentStage == WorkflowStage.Preflight;
+    public bool IsNestingStage => CurrentStage == WorkflowStage.Nesting;
     public bool IsToolpathStage => CurrentStage == WorkflowStage.Toolpath;
+
+    public string PrimaryActionButtonText => CurrentStage switch
+    {
+        WorkflowStage.Preflight => "Запустить проверку фрезы",
+        WorkflowStage.Nesting => "Запустить автораскладку",
+        WorkflowStage.Toolpath => "Пересчитать маршрут реза",
+        _ => "Выполнить"
+    };
 
     [ObservableProperty] private MaterialPreset? _selectedPreset;
     [ObservableProperty] private SheetModel _activeSheet;
 
+    // Параметры листа и 4 независимых отступа
     [ObservableProperty] private double _sheetWidthMm = 1525.0;
     [ObservableProperty] private double _sheetHeightMm = 1525.0;
     [ObservableProperty] private double _marginLeftMm = 15.0;
@@ -68,10 +81,12 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _marginTopMm = 15.0;
     [ObservableProperty] private double _marginBottomMm = 15.0;
 
+    // Зоны прижима / саморезов
     [ObservableProperty] private bool _isPlacingKeepOut;
     [ObservableProperty] private KeepOutShapeType _newKeepOutShape = KeepOutShapeType.Circle;
     [ObservableProperty] private double _newKeepOutSizeMm = 35.0;
 
+    // Фреза и раскладка
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RecommendedGapHint))]
     private double _bitDiameterMm = 6.0;
@@ -83,9 +98,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string RecommendedGapHint => $"Рекомендуемый зазор: {BitDiameterMm + 2.0:0.#} мм (фреза {BitDiameterMm:0.#} + 2 мм)";
 
+    // Pre-flight сводка
     [ObservableProperty] private string _preflightSummaryText = "Нажмите «Проверить», чтобы проанализировать углы под фрезу и разрывы.";
     [ObservableProperty] private PreflightIssue? _selectedPreflightIssue;
 
+    // Выбранная деталь
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedPart))]
     private PartPlacement? _selectedPlacement;
@@ -98,26 +115,28 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _selectedPartRotationStep = 90.0;
     [ObservableProperty] private string _selectedPartAngleText = "0°";
 
+    // Маршрут, ручная стрелка, клик-нумерация и скорость станка
     [ObservableProperty] private ToolpathSortMode _selectedSortMode = ToolpathSortMode.SnakeX;
+    [ObservableProperty] private bool _isDrawingGuideCurveMode;
+    [ObservableProperty] private bool _isManualNumberingMode;
+    [ObservableProperty] private IReadOnlyList<Point2D> _guideCurvePoints = Array.Empty<Point2D>();
+
     [ObservableProperty] private bool _useStandardMaterialSpeed = true;
     [ObservableProperty] private double _cuttingFeedMmPerMin = 3200.0;
     [ObservableProperty] private double _rapidFeedMmPerMin = 10000.0;
     [ObservableProperty] private double _accelerationFactor = 1.25;
 
-    [ObservableProperty] private bool _isDrawingGuideCurve;
-    [ObservableProperty] private bool _isManualNumberingMode;
-    [ObservableProperty] private IReadOnlyList<Point2D> _guideCurvePoints = Array.Empty<Point2D>();
-
+    // Таймлайн-плеер (Шлейф / Брекетинг)
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MaxStepIndex))]
     [NotifyPropertyChangedFor(nameof(HasToolpathSteps))]
-    [NotifyPropertyChangedFor(nameof(TimelineMaxIndex))]
-    [NotifyPropertyChangedFor(nameof(TimelineStepLabel))]
+    [NotifyPropertyChangedFor(nameof(StepCounterText))]
     private IReadOnlyList<ToolpathStep> _toolpathSteps = Array.Empty<ToolpathStep>();
 
     [ObservableProperty] private IReadOnlyList<PreflightIssue> _preflightIssues = Array.Empty<PreflightIssue>();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(TimelineStepLabel))]
+    [NotifyPropertyChangedFor(nameof(StepCounterText))]
     private int _activeStepIndex = -1;
 
     [ObservableProperty] private int _trailWindowSize = 7;
@@ -130,26 +149,25 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(PlayPauseButtonText))]
     private bool _isPlaying;
 
+    public int MaxStepIndex => Math.Max(0, ToolpathSteps.Count - 1);
     public bool HasToolpathSteps => ToolpathSteps.Count > 0;
-    public int TimelineMaxIndex => Math.Max(0, ToolpathSteps.Count - 1);
     public string PlayPauseButtonText => IsPlaying ? "⏸" : "▶";
 
-    public string TimelineStepLabel
+    public string StepCounterText
     {
         get
         {
             if (ToolpathSteps.Count == 0) return "Шаг 0 / 0 (0%)";
-            int current = ActiveStepIndex < 0 ? ToolpathSteps.Count : Math.Clamp(ActiveStepIndex + 1, 1, ToolpathSteps.Count);
-            double pct = (current * 100.0) / ToolpathSteps.Count;
+            int shown = ActiveStepIndex < 0 ? ToolpathSteps.Count : Math.Clamp(ActiveStepIndex + 1, 1, ToolpathSteps.Count);
+            double pct = (shown / (double)ToolpathSteps.Count) * 100.0;
             string kind = ActiveStepIndex >= 0 && ActiveStepIndex < ToolpathSteps.Count
-                ? (ToolpathSteps[ActiveStepIndex].IsHole ? "выборка" : "внешний")
-                : "весь маршрут";
-            return $"Шаг {current} / {ToolpathSteps.Count} ({pct:0}% • {kind})";
+                ? (ToolpathSteps[ActiveStepIndex].IsHole ? "Выборка" : "Контур")
+                : "Весь маршрут";
+            return $"Шаг {shown} / {ToolpathSteps.Count} ({pct:0}%) • {kind}";
         }
     }
 
-    private ToolpathBuildResult _lastToolpathResult = new();
-
+    // Статус и живая статистика
     [ObservableProperty] private string _statusMessage = "Готов к работе. Загрузите DXF или нажмите «Демо-набор».";
     [ObservableProperty] private string _cursorCoordinatesText = "X: 0.0 мм  Y: 0.0 мм";
     [ObservableProperty] private string _statsSummaryText = "КПД: 0.0% | Площадь: 0.00 м² | Деталей: 0 | Рез: 0.0 м | Холостой: 0.0 м | Время: 0.0 мин";
@@ -157,7 +175,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int _canvasRenderVersion;
 
     public double[] AvailableRotationSteps { get; } = { 1.0, 5.0, 15.0, 45.0, 90.0 };
-    public double[] AvailablePlaybackSpeeds { get; } = { 0.5, 1.0, 2.0, 5.0 };
+    public double[] PlaybackSpeeds { get; } = { 0.5, 1.0, 2.0, 5.0 };
 
     public event EventHandler? RequestFitToSheet;
     public event EventHandler<double>? RequestZoomByFactor;
@@ -165,48 +183,93 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
-        _playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
-        _playbackTimer.Tick += OnPlaybackTick;
-
         var firstSheet = new SheetModel { Index = 0 };
         Sheets.Add(firstSheet);
         _activeSheet = firstSheet;
         SelectedPreset = MaterialPresets.First();
+
+        _playbackTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(450)
+        };
+        _playbackTimer.Tick += (_, _) => AdvancePlaybackStep();
+
         UpdateStats();
     }
 
     partial void OnCurrentStageChanged(WorkflowStage value)
     {
-        if (value == WorkflowStage.Preflight)
-            IsPreflightExpanded = true;
         if (value == WorkflowStage.Toolpath)
-            IsToolpathExpanded = true;
-
-        if (value != WorkflowStage.Toolpath)
+        {
+            RebuildToolpath(preserveStepIndex: false);
+            if (ToolpathSteps.Count > 0 && ActiveStepIndex < 0)
+                ActiveStepIndex = 0;
+        }
+        else
         {
             StopPlayback();
-            IsDrawingGuideCurve = false;
+            IsDrawingGuideCurveMode = false;
             IsManualNumberingMode = false;
             ActiveStepIndex = -1;
         }
-        else if (ActiveSheet.Placements.Count > 0)
-        {
-            RebuildToolpath(activateFirstStep: true);
-        }
-
-        TriggerCanvasRedraw();
     }
 
     partial void OnActiveSheetChanged(SheetModel value)
     {
         if (value == null) return;
         StopPlayback();
-        _manualOrderIds.Clear();
         SelectedPlacement = null;
-        RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
+        GuideCurvePoints = Array.Empty<Point2D>();
+        RebuildToolpath(preserveStepIndex: false);
+        RequestFitToSheet?.Invoke(this, EventArgs.Empty);
         TriggerCanvasRedraw();
-        UpdateStats();
     }
+
+    partial void OnSelectedSortModeChanged(ToolpathSortMode value)
+    {
+        if (value != ToolpathSortMode.GuideCurve)
+            IsDrawingGuideCurveMode = false;
+        if (value != ToolpathSortMode.Manual)
+            IsManualNumberingMode = false;
+
+        RebuildToolpath(preserveStepIndex: false);
+    }
+
+    partial void OnIsDrawingGuideCurveModeChanged(bool value)
+    {
+        if (value)
+        {
+            IsManualNumberingMode = false;
+            IsPlacingKeepOut = false;
+            SelectedSortMode = ToolpathSortMode.GuideCurve;
+            StatusMessage = "Режим стрелки пути: зажмите ЛКМ и нарисуйте маршрут поверх деталей.";
+        }
+    }
+
+    partial void OnIsManualNumberingModeChanged(bool value)
+    {
+        if (value)
+        {
+            IsDrawingGuideCurveMode = false;
+            IsPlacingKeepOut = false;
+            SelectedSortMode = ToolpathSortMode.Manual;
+            _manualNextOrder = 1;
+            foreach (var p in ActiveSheet.Placements)
+                p.CutOrderIndex = 0;
+            StatusMessage = "Режим ручной нумерации: кликайте по деталям в нужном порядке (1 → 2 → 3...).";
+            TriggerCanvasRedraw();
+        }
+    }
+
+    partial void OnPlaybackSpeedChanged(double value)
+    {
+        double speed = Math.Clamp(value, 0.25, 10.0);
+        _playbackTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(45, 450.0 / speed));
+    }
+
+    partial void OnCuttingFeedMmPerMinChanged(double value) => RebuildToolpath(preserveStepIndex: true);
+    partial void OnRapidFeedMmPerMinChanged(double value) => RebuildToolpath(preserveStepIndex: true);
+    partial void OnAccelerationFactorChanged(double value) => RebuildToolpath(preserveStepIndex: true);
 
     partial void OnSelectedPresetChanged(MaterialPreset? value)
     {
@@ -257,46 +320,7 @@ public sealed partial class MainViewModel : ObservableObject
             RapidFeedMmPerMin = SelectedPreset.RapidFeedMmPerMin;
             AccelerationFactor = SelectedPreset.AccelerationFactor;
         }
-        RebuildToolpath(activateFirstStep: false);
-    }
-
-    partial void OnCuttingFeedMmPerMinChanged(double value) => RebuildToolpath(activateFirstStep: false);
-    partial void OnRapidFeedMmPerMinChanged(double value) => RebuildToolpath(activateFirstStep: false);
-    partial void OnAccelerationFactorChanged(double value) => RebuildToolpath(activateFirstStep: false);
-
-    partial void OnSelectedSortModeChanged(ToolpathSortMode value)
-    {
-        if (value != ToolpathSortMode.GuideCurve) IsDrawingGuideCurve = false;
-        if (value != ToolpathSortMode.Manual) IsManualNumberingMode = false;
-        RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
-    }
-
-    partial void OnIsDrawingGuideCurveChanged(bool value)
-    {
-        if (value)
-        {
-            IsManualNumberingMode = false;
-            IsPlacingKeepOut = false;
-            SelectedSortMode = ToolpathSortMode.GuideCurve;
-            StatusMessage = "Зажмите ЛКМ и нарисуйте направляющую стрелку поверх листа — детали отсортируются вдоль неё.";
-        }
-    }
-
-    partial void OnIsManualNumberingModeChanged(bool value)
-    {
-        if (value)
-        {
-            IsDrawingGuideCurve = false;
-            IsPlacingKeepOut = false;
-            SelectedSortMode = ToolpathSortMode.Manual;
-            StatusMessage = "Кликайте по деталям на холсте в нужном порядке реза (1 → 2 → 3...).";
-        }
-    }
-
-    partial void OnPlaybackSpeedChanged(double value)
-    {
-        double speed = Math.Clamp(value, 0.25, 10.0);
-        _playbackTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(55, 450.0 / speed));
+        RebuildToolpath(preserveStepIndex: true);
     }
 
     partial void OnSheetWidthMmChanged(double value) => ApplySheetDimensions();
@@ -360,7 +384,7 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedPartRotationMode = placement.Definition.RotationMode;
             SelectedPartRotationStep = placement.Definition.RotationStepDeg;
             SelectedPartAngleText = $"{placement.AngleDeg:0.#}°";
-            StatusMessage = $"Выбрана деталь: {placement.Definition.Name} (копии ×{placement.Definition.Quantity}, {placement.Definition.LocalBounds.Width:0.0}×{placement.Definition.LocalBounds.Height:0.0} мм).";
+            StatusMessage = $"Выбрана деталь: {placement.Definition.Name} ({placement.Definition.LocalBounds.Width:0.0}×{placement.Definition.LocalBounds.Height:0.0} мм, копий: {placement.Definition.Quantity}, выборок: {placement.Definition.Holes.Count}).";
         }
         else
         {
@@ -374,46 +398,82 @@ public sealed partial class MainViewModel : ObservableObject
         if (SelectedPlacement != null)
             SelectedPartAngleText = $"{SelectedPlacement.AngleDeg:0.#}°";
 
-        RebuildToolpath(activateFirstStep: false);
+        RebuildToolpath(preserveStepIndex: true);
         if (PreflightIssues.Count > 0)
             _ = RunPreflightCheckAsync();
     }
 
-    public void SetInteractionStatus(string message) => StatusMessage = message;
-
-    public void OnGuideCurveDrawn(List<Point2D> curvePoints)
+    public void OnGuideCurveDrawn(List<Point2D> curve)
     {
-        GuideCurvePoints = curvePoints;
-        IsDrawingGuideCurve = false;
+        GuideCurvePoints = curve;
+        IsDrawingGuideCurveMode = false;
         SelectedSortMode = ToolpathSortMode.GuideCurve;
-        RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
-        StatusMessage = $"Направляющая стрелка применена ({curvePoints.Count} точек). Детали отсортированы строго вдоль маршрута.";
+        RebuildToolpath(preserveStepIndex: false);
+        if (IsToolpathStage && ToolpathSteps.Count > 0)
+            ActiveStepIndex = 0;
+
+        StatusMessage = $"Маршрут отсортирован вдоль нарисованной стрелки ({ActiveSheet.Placements.Count} дет., {ToolpathSteps.Count} контуров).";
+        TriggerCanvasRedraw();
     }
 
-    public void OnPartManualOrderClicked(PartPlacement placement)
+    public void OnManualNumberPartClicked(PartPlacement clicked)
     {
-        _manualOrderIds.Remove(placement.Id);
-        _manualOrderIds.Add(placement.Id);
-        SelectedSortMode = ToolpathSortMode.Manual;
-        RebuildToolpath(activateFirstStep: false);
-        StatusMessage = $"Детали «{placement.Definition.Name}» назначен порядковый номер #{_manualOrderIds.Count}.";
+        clicked.CutOrderIndex = _manualNextOrder++;
+        StatusMessage = $"Детали «{clicked.Definition.Name}» назначен номер #{clicked.CutOrderIndex}.";
+
+        if (_manualNextOrder > ActiveSheet.Placements.Count)
+        {
+            IsManualNumberingMode = false;
+            RebuildToolpath(preserveStepIndex: false);
+            StatusMessage = $"Ручная нумерация завершена ({ActiveSheet.Placements.Count} деталей). Маршрут перестроен.";
+        }
+        else
+        {
+            RebuildToolpath(preserveStepIndex: false);
+        }
+        TriggerCanvasRedraw();
     }
 
     public void JumpToToolpathStep(int stepIndex)
     {
         if (ToolpathSteps.Count == 0) return;
         StopPlayback();
-        CurrentStage = WorkflowStage.Toolpath;
         ActiveStepIndex = Math.Clamp(stepIndex, 0, ToolpathSteps.Count - 1);
-        TriggerCanvasRedraw();
+        StatusMessage = $"Переход по Shift+ЛКМ: {StepCounterText}";
     }
 
-    public void StepByKeyboardDelta(int delta)
+    public void StepTimelineByDelta(int direction)
     {
-        if (CurrentStage != WorkflowStage.Toolpath || ToolpathSteps.Count == 0) return;
-        if (delta > 0) StepForward();
-        else StepBackward();
+        if (ToolpathSteps.Count == 0) return;
+        StopPlayback();
+
+        if (ActiveStepIndex < 0)
+        {
+            ActiveStepIndex = direction > 0 ? 0 : ToolpathSteps.Count - 1;
+            return;
+        }
+
+        if (PlaybackGranularity == PlaybackGranularity.ByContours)
+        {
+            ActiveStepIndex = Math.Clamp(ActiveStepIndex + direction, 0, ToolpathSteps.Count - 1);
+            return;
+        }
+
+        // Гранулярность «По деталям» — прыгаем целиком на следующую/предыдущую деталь
+        Guid currentPartId = ToolpathSteps[ActiveStepIndex].PlacementId;
+        int idx = ActiveStepIndex + direction;
+        while (idx >= 0 && idx < ToolpathSteps.Count && ToolpathSteps[idx].PlacementId == currentPartId)
+        {
+            idx += direction;
+        }
+
+        if (idx >= 0 && idx < ToolpathSteps.Count)
+            ActiveStepIndex = idx;
+        else
+            ActiveStepIndex = direction > 0 ? ToolpathSteps.Count - 1 : 0;
     }
+
+    public void SetInteractionStatus(string message) => StatusMessage = message;
 
     public void AddKeepOutZoneAt(Point2D worldPos)
     {
@@ -433,19 +493,23 @@ public sealed partial class MainViewModel : ObservableObject
         TriggerCanvasRedraw();
     }
 
+    // --------------------- РАСКЛАДКА (3 АЛГОРИТМА + ОТМЕНА) ---------------------
+
     [RelayCommand]
     private async Task RunNestingAsync()
     {
         if (PartDefinitions.Count == 0)
         {
-            StatusMessage = "Нет деталей для раскладки. Загрузите DXF или нажмите «Демо-набор».";
+            StatusMessage = "Нет деталей для раскладки. Загрузите DXF или «Демо-набор».";
             return;
         }
 
+        CancelBackgroundWork();
+        _workerCts = new CancellationTokenSource();
+        var token = _workerCts.Token;
+
         StopPlayback();
-        _nestingCts?.Cancel();
-        _nestingCts = new CancellationTokenSource();
-        var token = _nestingCts.Token;
+        IsBusy = true;
 
         INestingEngine engine = SelectedAlgorithm switch
         {
@@ -454,148 +518,149 @@ public sealed partial class MainViewModel : ObservableObject
             _ => _nfpEngine
         };
 
-        var defsSnapshot = PartDefinitions.ToList();
-        var templateSnapshot = ActiveSheet;
         var options = new NestingOptions
         {
-            PartGapMm = Math.Max(0.0, PartGapMm),
+            PartGapMm = Math.Max(0.5, PartGapMm),
             AllowNestInHoles = AllowNestInHoles,
-            MaxNfpIterations = 8,
-            GridResolutionMm = 4.0
+            MaxNfpIterations = 8
         };
 
-        IsBusy = true;
-        OperationProgressPercent = 2;
-        StatusMessage = $"Запуск раскладки: {engine.Name}...";
+        var defsSnapshot = PartDefinitions.ToList();
+        var templateSnapshot = ActiveSheet;
+        var progress = new Progress<NestingProgress>(p => StatusMessage = p.StageText);
 
-        var progress = new Progress<NestingProgress>(p =>
-        {
-            OperationProgressPercent = p.Percent;
-            StatusMessage = p.StatusText;
-        });
+        StatusMessage = $"Запуск раскладки «{engine.DisplayName}»...";
 
         try
         {
-            var result = await Task.Run(() => engine.Nest(defsSnapshot, templateSnapshot, options, progress, token), token);
+            var nestResult = await Task.Run(() => engine.Nest(defsSnapshot, templateSnapshot, options, progress, token), token);
 
             Sheets.Clear();
-            foreach (var s in result.Sheets)
-            {
-                _collisionSolver.UpdateAllCollisionFlags(s, options.PartGapMm);
+            foreach (var s in nestResult.Sheets)
                 Sheets.Add(s);
-            }
 
-            if (Sheets.Count > 0)
-                ActiveSheet = Sheets[0];
+            if (Sheets.Count == 0)
+                Sheets.Add(new SheetModel { Index = 0, WidthMm = SheetWidthMm, HeightMm = SheetHeightMm });
 
-            RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
+            ActiveSheet = Sheets[0];
+            _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
+            RebuildToolpath(preserveStepIndex: false);
             RequestFitToSheet?.Invoke(this, EventArgs.Empty);
 
-            string unplacedInfo = result.UnplacedInstances > 0
-                ? $" (не поместилось: {result.UnplacedInstances})"
+            string unplacedMsg = nestResult.UnplacedParts.Count > 0
+                ? $" | Не поместилось: {nestResult.UnplacedParts.Count}"
                 : string.Empty;
-            string cancelInfo = result.WasCancelled ? " [остановлено пользователем]" : string.Empty;
+            string cancelMsg = nestResult.WasCancelled ? " (остановлено, показан лучший результат)" : string.Empty;
 
-            StatusMessage = $"{result.AlgorithmName}: уложено {result.PlacedInstances} шт. на {result.Sheets.Count} лист(ах) за {result.Elapsed.TotalSeconds:0.2} с{unplacedInfo}{cancelInfo}.";
+            StatusMessage = $"Раскладка «{nestResult.AlgorithmName}» завершена за {nestResult.ElapsedMilliseconds:0} мс: " +
+                            $"уложено {nestResult.TotalPlacedCount}/{nestResult.TotalRequestedCount} дет., листов: {Sheets.Count}, КПД Листа 1: {ActiveSheet.FillEfficiencyPercent:0.1}%{unplacedMsg}{cancelMsg}.";
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Раскладка отменена пользователем.";
+            StatusMessage = "Операция отменена пользователем.";
         }
         finally
         {
             IsBusy = false;
-            OperationProgressPercent = 0;
             TriggerCanvasRedraw();
-            UpdateStats();
         }
     }
 
     [RelayCommand]
-    private void CancelOperation()
+    private void CancelBackgroundWork()
     {
-        _nestingCts?.Cancel();
-        _preflightCts?.Cancel();
-        StatusMessage = "Остановка текущей операции...";
+        _workerCts?.Cancel();
     }
+
+    // --------------------- МАРШРУТ И ТАЙМЛАЙН-ПЛЕЕР ---------------------
 
     [RelayCommand]
-    private void RebuildToolpathNow()
+    private void RebuildToolpathCommandAction()
     {
-        RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
-        StatusMessage = $"Маршрут перестроен ({SelectedSortMode}): {ToolpathSteps.Count} контуров, рез {_lastToolpathResult.TotalCutLengthMm / 1000.0:0.1} м, холостой {_lastToolpathResult.TotalRapidLengthMm / 1000.0:0.1} м, время {_lastToolpathResult.TotalTimeMinutes:0.1} мин.";
-    }
-
-    private void RebuildToolpath(bool activateFirstStep)
-    {
-        if (ActiveSheet == null) return;
-
-        var speed = new MachineSpeedSettings
-        {
-            UseStandardMaterialSpeed = UseStandardMaterialSpeed,
-            CuttingFeedMmPerMin = CuttingFeedMmPerMin,
-            RapidFeedMmPerMin = RapidFeedMmPerMin,
-            AccelerationFactor = AccelerationFactor
-        };
-
-        _lastToolpathResult = _toolpathPlanner.BuildToolpath(
-            ActiveSheet,
-            SelectedSortMode,
-            speed,
-            GuideCurvePoints,
-            _manualOrderIds);
-
-        ToolpathSteps = _lastToolpathResult.Steps;
-
-        if (ToolpathSteps.Count == 0)
-        {
-            ActiveStepIndex = -1;
-        }
-        else if (activateFirstStep)
-        {
+        RebuildToolpath(preserveStepIndex: false);
+        if (IsToolpathStage && ToolpathSteps.Count > 0)
             ActiveStepIndex = 0;
-        }
-        else if (ActiveStepIndex >= ToolpathSteps.Count)
-        {
-            ActiveStepIndex = ToolpathSteps.Count - 1;
-        }
-
-        OnPropertyChanged(nameof(TimelineStepLabel));
-        UpdateStats();
-        TriggerCanvasRedraw();
+        StatusMessage = $"Маршрут пересчитан ({SelectedSortMode}): {ToolpathSteps.Count} контуров, изнутри наружу.";
     }
 
     [RelayCommand]
     private void ClearGuideCurve()
     {
         GuideCurvePoints = Array.Empty<Point2D>();
-        IsDrawingGuideCurve = false;
-        StatusMessage = "Направляющая стрелка очищена.";
+        IsDrawingGuideCurveMode = false;
         TriggerCanvasRedraw();
     }
 
     [RelayCommand]
-    private void ResetManualOrder()
-    {
-        _manualOrderIds.Clear();
-        RebuildToolpath(activateFirstStep: false);
-        StatusMessage = "Ручная нумерация сброшена.";
-    }
-
-    [RelayCommand]
-    private void TogglePlayPause()
+    private void PlayPause()
     {
         if (ToolpathSteps.Count == 0) return;
+
         if (IsPlaying)
         {
             StopPlayback();
+            return;
+        }
+
+        if (ActiveStepIndex < 0 || ActiveStepIndex >= ToolpathSteps.Count - 1)
+            ActiveStepIndex = 0;
+
+        IsPlaying = true;
+        _playbackTimer.Start();
+    }
+
+    [RelayCommand]
+    private void StepFirst()
+    {
+        StopPlayback();
+        if (ToolpathSteps.Count > 0) ActiveStepIndex = 0;
+    }
+
+    [RelayCommand]
+    private void StepPrev() => StepTimelineByDelta(-1);
+
+    [RelayCommand]
+    private void StepNext() => StepTimelineByDelta(1);
+
+    [RelayCommand]
+    private void StepLast()
+    {
+        StopPlayback();
+        if (ToolpathSteps.Count > 0) ActiveStepIndex = ToolpathSteps.Count - 1;
+    }
+
+    [RelayCommand]
+    private void SetTrailWindowPreset(string valueStr)
+    {
+        if (int.TryParse(valueStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
+            TrailWindowSize = Math.Max(0, val);
+    }
+
+    private void AdvancePlaybackStep()
+    {
+        if (ToolpathSteps.Count == 0)
+        {
+            StopPlayback();
+            return;
+        }
+
+        if (ActiveStepIndex >= ToolpathSteps.Count - 1)
+        {
+            StopPlayback();
+            return;
+        }
+
+        if (PlaybackGranularity == PlaybackGranularity.ByContours)
+        {
+            ActiveStepIndex++;
         }
         else
         {
-            if (ActiveStepIndex < 0 || ActiveStepIndex >= ToolpathSteps.Count - 1)
-                ActiveStepIndex = 0;
-            IsPlaying = true;
-            _playbackTimer.Start();
+            Guid currentPartId = ToolpathSteps[Math.Max(0, ActiveStepIndex)].PlacementId;
+            int next = ActiveStepIndex + 1;
+            while (next < ToolpathSteps.Count && ToolpathSteps[next].PlacementId == currentPartId)
+                next++;
+            ActiveStepIndex = Math.Min(next, ToolpathSteps.Count - 1);
         }
     }
 
@@ -605,99 +670,34 @@ public sealed partial class MainViewModel : ObservableObject
         _playbackTimer.Stop();
     }
 
-    private void OnPlaybackTick(object? sender, EventArgs e)
+    private void RebuildToolpath(bool preserveStepIndex)
     {
-        if (ToolpathSteps.Count == 0)
+        if (ActiveSheet == null) return;
+
+        var built = _toolpathEngine.BuildToolpath(
+            ActiveSheet,
+            SelectedSortMode,
+            GuideCurvePoints,
+            CuttingFeedMmPerMin,
+            RapidFeedMmPerMin,
+            AccelerationFactor);
+
+        ToolpathSteps = built.Steps;
+
+        if (!preserveStepIndex)
         {
-            StopPlayback();
-            return;
+            ActiveStepIndex = IsToolpathStage && ToolpathSteps.Count > 0 ? 0 : -1;
+        }
+        else if (ActiveStepIndex >= ToolpathSteps.Count)
+        {
+            ActiveStepIndex = ToolpathSteps.Count - 1;
         }
 
-        int next = ComputeNextStepIndex(ActiveStepIndex, +1);
-        if (next <= ActiveStepIndex)
-        {
-            StopPlayback();
-            return;
-        }
-
-        ActiveStepIndex = next;
+        UpdateStats(built.Metrics);
+        TriggerCanvasRedraw();
     }
 
-    [RelayCommand]
-    private void StepToStart()
-    {
-        StopPlayback();
-        if (ToolpathSteps.Count > 0) ActiveStepIndex = 0;
-    }
-
-    [RelayCommand]
-    private void StepToEnd()
-    {
-        StopPlayback();
-        if (ToolpathSteps.Count > 0) ActiveStepIndex = ToolpathSteps.Count - 1;
-    }
-
-    [RelayCommand]
-    private void StepBackward()
-    {
-        StopPlayback();
-        if (ToolpathSteps.Count == 0) return;
-        ActiveStepIndex = ComputeNextStepIndex(ActiveStepIndex < 0 ? ToolpathSteps.Count - 1 : ActiveStepIndex, -1);
-    }
-
-    [RelayCommand]
-    private void StepForward()
-    {
-        StopPlayback();
-        if (ToolpathSteps.Count == 0) return;
-        ActiveStepIndex = ComputeNextStepIndex(ActiveStepIndex < 0 ? -1 : ActiveStepIndex, +1);
-    }
-
-    [RelayCommand]
-    private void SetTrailWindowPreset(string sizeStr)
-    {
-        if (int.TryParse(sizeStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
-        {
-            TrailWindowSize = Math.Max(0, val);
-        }
-    }
-
-    private int ComputeNextStepIndex(int currentIndex, int direction)
-    {
-        int total = ToolpathSteps.Count;
-        if (total == 0) return -1;
-
-        if (PlaybackGranularity == PlaybackGranularity.ByContours)
-        {
-            return Math.Clamp(currentIndex + direction, 0, total - 1);
-        }
-
-        if (currentIndex < 0) return 0;
-        var currentPartId = ToolpathSteps[Math.Clamp(currentIndex, 0, total - 1)].PlacementId;
-
-        if (direction > 0)
-        {
-            for (int i = currentIndex + 1; i < total; i++)
-            {
-                if (ToolpathSteps[i].PlacementId != currentPartId)
-                    return i;
-            }
-            return total - 1;
-        }
-        else
-        {
-            for (int i = currentIndex - 1; i >= 0; i--)
-            {
-                if (ToolpathSteps[i].PlacementId != currentPartId)
-                {
-                    var prevPartId = ToolpathSteps[i].PlacementId;
-                    while (i > 0 && ToolpathSteps[i - 1].PlacementId == prevPartId) i--;
-                    return i;
-                }
-            }
-            return 0;
-        }
-    }
+    // --------------------- ПОВОРОТ, PRE-FLIGHT, ФАЙЛЫ ---------------------
 
     [RelayCommand]
     private void RotateSelected(string deltaStr)
@@ -711,7 +711,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_collisionSolver.TryRotatePart(SelectedPlacement, delta, ActiveSheet, PartGapMm, ignoreCollisions, out string msg, usePartStep: useStep))
         {
             SelectedPartAngleText = $"{SelectedPlacement.AngleDeg:0.#}°";
-            RebuildToolpath(activateFirstStep: false);
+            RebuildToolpath(preserveStepIndex: true);
         }
         StatusMessage = msg;
     }
@@ -727,9 +727,9 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        _preflightCts?.Cancel();
-        _preflightCts = new CancellationTokenSource();
-        var token = _preflightCts.Token;
+        CancelBackgroundWork();
+        _workerCts = new CancellationTokenSource();
+        var token = _workerCts.Token;
 
         IsBusy = true;
         StatusMessage = $"Выполняется Pre-flight анализ (Clipper2, фреза Ø{BitDiameterMm:0.#} мм)...";
@@ -756,9 +756,9 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (ActiveSheet.Placements.Count == 0) return;
 
-        _preflightCts?.Cancel();
-        _preflightCts = new CancellationTokenSource();
-        var token = _preflightCts.Token;
+        CancelBackgroundWork();
+        _workerCts = new CancellationTokenSource();
+        var token = _workerCts.Token;
 
         IsBusy = true;
         StatusMessage = "Удаление дублей сегментов, сшивка микроразрывов и повторный анализ фрезы...";
@@ -796,7 +796,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         PreflightSummaryText = report.Issues.Count == 0
             ? $"{fixPrefix}Отлично! Ошибок и непрорезаемых углов под фрезу Ø{BitDiameterMm:0.#} мм не найдено."
-            : $"{fixPrefix}Найдено: ошибок {report.ErrorCount}, предупреждений {report.WarningCount} (углов фрезы: {report.UncuttableZonesCount}).";
+            : $"{fixPrefix}Найдено: ошибок {report.ErrorCount}, предупреждений {report.WarningCount} (углов фрезы: {report.UncuttableZonesCount}). Кликните по строке для зума.";
 
         StatusMessage = PreflightSummaryText;
         TriggerCanvasRedraw();
@@ -848,6 +848,8 @@ public sealed partial class MainViewModel : ObservableObject
         };
         Sheets.Add(newSheet);
         ActiveSheet = newSheet;
+        TriggerCanvasRedraw();
+        UpdateStats();
     }
 
     [RelayCommand]
@@ -863,13 +865,12 @@ public sealed partial class MainViewModel : ObservableObject
 
         try
         {
-            StopPlayback();
             var result = _dxfService.Import(dlg.FileName);
             PartDefinitions.Clear();
             ActiveSheet.Placements.Clear();
             PreflightIssueItems.Clear();
             PreflightIssues = Array.Empty<PreflightIssue>();
-            _manualOrderIds.Clear();
+            GuideCurvePoints = Array.Empty<Point2D>();
 
             foreach (var part in result.Parts)
             {
@@ -879,10 +880,10 @@ public sealed partial class MainViewModel : ObservableObject
 
             PlacePartsInitialGrid(result.Parts);
             _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
-            RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
+            RebuildToolpath(preserveStepIndex: false);
             RequestFitToSheet?.Invoke(this, EventArgs.Empty);
 
-            StatusMessage = $"Загружено деталей: {result.Parts.Count} [{result.FormatDetected}]. Выберите алгоритм и нажмите «Запустить раскладку».";
+            StatusMessage = $"Загружено деталей: {result.Parts.Count} (PolyTree64, контуров: {result.RawContoursCount}) [{result.FormatDetected}].";
             _ = RunPreflightCheckAsync();
         }
         catch (Exception ex)
@@ -927,10 +928,9 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void LoadDemoParts()
     {
-        StopPlayback();
         PartDefinitions.Clear();
         Sheets.Clear();
-        var sheet = new SheetModel
+        var sheet0 = new SheetModel
         {
             Index = 0,
             WidthMm = SheetWidthMm,
@@ -940,20 +940,21 @@ public sealed partial class MainViewModel : ObservableObject
             MarginTopMm = MarginTopMm,
             MarginBottomMm = MarginBottomMm
         };
-        Sheets.Add(sheet);
-        ActiveSheet = sheet;
+        Sheets.Add(sheet0);
+        ActiveSheet = sheet0;
+
         PreflightIssueItems.Clear();
         PreflightIssues = Array.Empty<PreflightIssue>();
-        _manualOrderIds.Clear();
         GuideCurvePoints = Array.Empty<Point2D>();
 
+        // Включаем крупную рамку с большим окном + мелкую розетку, чтобы продемонстрировать вложение в пустоты!
         var demoParts = new List<PartDefinition>
         {
-            CreateDemoFramePart("Вензель_Рама_01", 460, 320, RotationMode.Locked0, qty: 2),
-            CreateDemoFramePart("Вензель_Рама_02", 420, 260, RotationMode.Grain180, qty: 2),
-            CreateDemoBracketPart("Кронштейн_Г_03", 310, 210, RotationMode.Free, qty: 4),
-            CreateDemoRosettePart("Розетка_Большая_04", 220, RotationMode.Free, qty: 3),
-            CreateDemoRosettePart("Медальон_Малый_05", 75, RotationMode.Free, qty: 4)
+            CreateDemoFramePart("Вензель_Наличник_01", 460, 290, RotationMode.Locked0, qty: 2),
+            CreateDemoFramePart("Вензель_Наличник_02", 420, 260, RotationMode.Grain180, qty: 2),
+            CreateDemoBracketPart("Кронштейн_ЧПУ_03", 310, 210, RotationMode.Free, qty: 3),
+            CreateDemoRosettePart("Розетка_Крупная_04", 210, RotationMode.Free, qty: 2),
+            CreateDemoRosettePart("Розетка_Мини_Вкладыш_05", 72, RotationMode.Free, qty: 4)
         };
 
         foreach (var p in demoParts)
@@ -983,9 +984,9 @@ public sealed partial class MainViewModel : ObservableObject
 
         PlacePartsInitialGrid(demoParts);
         _collisionSolver.UpdateAllCollisionFlags(ActiveSheet, PartGapMm);
-        RebuildToolpath(activateFirstStep: CurrentStage == WorkflowStage.Toolpath);
+        RebuildToolpath(preserveStepIndex: false);
         RequestFitToSheet?.Invoke(this, EventArgs.Empty);
-        StatusMessage = "Загружен демо-набор (15 копий, включая малые медальоны для вложения в пустоты). Нажмите «▶ Запустить раскладку»!";
+        StatusMessage = "Загружен демо-набор (13 копий с мелкими вкладышами). Нажмите «Запустить автораскладку» или перейдите в «3. Маршрут».";
         _ = RunPreflightCheckAsync();
     }
 
@@ -1008,6 +1009,23 @@ public sealed partial class MainViewModel : ObservableObject
     private void ExportToCorelInfo()
     {
         StatusMessage = "Возврат трансформаций и Z-порядка в CorelDRAW (BeginCommandGroup) подключается на Фазе 4.";
+    }
+
+    [RelayCommand]
+    private async Task RunCurrentStageActionAsync()
+    {
+        switch (CurrentStage)
+        {
+            case WorkflowStage.Preflight:
+                await RunPreflightCheckAsync();
+                break;
+            case WorkflowStage.Nesting:
+                await RunNestingAsync();
+                break;
+            case WorkflowStage.Toolpath:
+                RebuildToolpathCommandAction();
+                break;
+        }
     }
 
     private void PlacePartsInitialGrid(IEnumerable<PartDefinition> parts)
@@ -1045,13 +1063,30 @@ public sealed partial class MainViewModel : ObservableObject
         TriggerCanvasRedraw();
     }
 
-    private void UpdateStats()
+    private void UpdateStats(ToolpathMetrics? metrics = null)
     {
         if (ActiveSheet == null) return;
 
-        double cutMeters = _lastToolpathResult.TotalCutLengthMm / 1000.0;
-        double rapidMeters = _lastToolpathResult.TotalRapidLengthMm / 1000.0;
-        double totalMin = _lastToolpathResult.TotalTimeMinutes;
+        double cutMeters;
+        double rapidMeters;
+        double totalMin;
+
+        if (metrics != null)
+        {
+            cutMeters = metrics.CutLengthMeters;
+            rapidMeters = metrics.RapidLengthMeters;
+            totalMin = metrics.TotalTimeMinutes;
+        }
+        else
+        {
+            double cutLengthMm = ActiveSheet.Placements.Sum(p =>
+                p.Definition.OuterContour.Perimeter + p.Definition.Holes.Sum(h => h.Perimeter));
+            cutMeters = cutLengthMm / 1000.0;
+            rapidMeters = ToolpathSteps.Sum(s => s.RapidFromPreviousMm) / 1000.0;
+            double cutMin = CuttingFeedMmPerMin > 1 ? cutLengthMm / CuttingFeedMmPerMin : 0;
+            double rapidMin = RapidFeedMmPerMin > 1 ? (rapidMeters * 1000.0) / RapidFeedMmPerMin : 0;
+            totalMin = (cutMin + rapidMin) * Math.Max(1.0, AccelerationFactor);
+        }
 
         double areaM2 = ActiveSheet.UsedPartsAreaMm2 / 1_000_000.0;
         int collisions = ActiveSheet.Placements.Count(p => p.HasCollision);
@@ -1065,7 +1100,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void TriggerCanvasRedraw() => CanvasRenderVersion++;
 
-    private static PartDefinition CreateDemoFramePart(string name, double w, double h, RotationMode rot, int qty)
+    private static PartDefinition CreateDemoFramePart(string name, double w, double h, RotationMode rot, int qty = 1)
     {
         double hw = w * 0.5;
         double hh = h * 0.5;
@@ -1093,10 +1128,10 @@ public sealed partial class MainViewModel : ObservableObject
             IsHole = true,
             Points = new List<Point2D>
             {
-                new(hw * 0.12, -hh * 0.48),
-                new(hw * 0.12, hh * 0.48),
-                new(hw * 0.78, hh * 0.48),
-                new(hw * 0.78, -hh * 0.48)
+                new(hw * 0.10, -68),
+                new(hw * 0.10, 68),
+                new(hw * 0.78, 68),
+                new(hw * 0.78, -68)
             }
         };
 
@@ -1112,7 +1147,7 @@ public sealed partial class MainViewModel : ObservableObject
         return part;
     }
 
-    private static PartDefinition CreateDemoBracketPart(string name, double w, double h, RotationMode rot, int qty)
+    private static PartDefinition CreateDemoBracketPart(string name, double w, double h, RotationMode rot, int qty = 1)
     {
         double hw = w * 0.5;
         double hh = h * 0.5;
@@ -1142,7 +1177,7 @@ public sealed partial class MainViewModel : ObservableObject
         return part;
     }
 
-    private static PartDefinition CreateDemoRosettePart(string name, double diameter, RotationMode rot, int qty)
+    private static PartDefinition CreateDemoRosettePart(string name, double diameter, RotationMode rot, int qty = 1)
     {
         double r = diameter * 0.5;
         var outerPts = new List<Point2D>();
@@ -1161,7 +1196,8 @@ public sealed partial class MainViewModel : ObservableObject
             RotationMode = rot,
             Quantity = qty
         };
-        part.Holes.Add(CreateCircleContour(0, 0, r * 0.35, isHole: true));
+        if (r >= 45)
+            part.Holes.Add(CreateCircleContour(0, 0, r * 0.35, isHole: true));
         return part;
     }
 

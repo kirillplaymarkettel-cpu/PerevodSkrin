@@ -80,58 +80,31 @@ public sealed class ToolpathStep
     public Guid PlacementId { get; set; }
     public string PartName { get; set; } = string.Empty;
     public bool IsHole { get; set; }
+    public bool IsClosed { get; set; } = true;
     public List<Point2D> WorldPoints { get; set; } = new();
     public Point2D EntryPoint => WorldPoints.Count > 0 ? WorldPoints[0] : Point2D.Zero;
-    public Point2D ExitPoint => WorldPoints.Count > 0 ? WorldPoints[0] : Point2D.Zero;
+    public Point2D ExitPoint => WorldPoints.Count > 0 ? (IsClosed ? WorldPoints[0] : WorldPoints[^1]) : Point2D.Zero;
     public double CutLengthMm { get; set; }
     public double RapidFromPreviousMm { get; set; }
     public Point2D RapidStartPoint { get; set; }
 }
 
-public sealed class ToolpathBuildResult
+public sealed class ToolpathMetrics
 {
-    public List<ToolpathStep> Steps { get; } = new();
-    public double TotalCutLengthMm { get; set; }
-    public double TotalRapidLengthMm { get; set; }
+    public double CutLengthMm { get; set; }
+    public double RapidLengthMm { get; set; }
     public double CutTimeMinutes { get; set; }
     public double RapidTimeMinutes { get; set; }
     public double TotalTimeMinutes { get; set; }
-    public bool HierarchyValid { get; set; } = true;
+    public int TotalContours { get; set; }
+    public int TotalHoles { get; set; }
+    public int TotalParts { get; set; }
+
+    public double CutLengthMeters => CutLengthMm / 1000.0;
+    public double RapidLengthMeters => RapidLengthMm / 1000.0;
 }
 
-public sealed class MachineSpeedSettings
-{
-    public bool UseStandardMaterialSpeed { get; set; } = true;
-    public double CuttingFeedMmPerMin { get; set; } = 3200.0;
-    public double RapidFeedMmPerMin { get; set; } = 10000.0;
-    public double AccelerationFactor { get; set; } = 1.25;
-}
-
-public sealed class NestingOptions
-{
-    public double PartGapMm { get; set; } = 8.0;
-    public bool AllowNestInHoles { get; set; } = true;
-    public int MaxNfpIterations { get; set; } = 8;
-    public double GridResolutionMm { get; set; } = 4.0;
-}
-
-public sealed record NestingProgress(
-    double Percent,
-    string StatusText,
-    int PlacedCount,
-    int TotalCount,
-    int SheetsUsed,
-    double BestFillPercent);
-
-public sealed class NestingResult
-{
-    public List<SheetModel> Sheets { get; } = new();
-    public int PlacedInstances { get; set; }
-    public int UnplacedInstances { get; set; }
-    public string AlgorithmName { get; set; } = string.Empty;
-    public TimeSpan Elapsed { get; set; }
-    public bool WasCancelled { get; set; }
-}
+public sealed record NestingProgress(int PlacedCount, int TotalCount, int SheetsUsed, string StageText);
 
 public sealed partial class LayerVisibilityState : ObservableObject
 {

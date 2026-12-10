@@ -26,14 +26,16 @@ public sealed class CncCanvasControl : FrameworkElement
     private Point _lastMousePos;
     private bool _hasInitialFit;
 
+    // Ручное перетаскивание с физическим упором
     private bool _isDraggingPart;
     private PartPlacement? _draggedPart;
     private Point2D _dragGrabOffsetWorld;
     private bool _lastMoveHitBarrier;
     private Point2D? _highlightedFocusPoint;
 
+    // Рисование ручной направляющей кривой/стрелки
     private bool _isDrawingGuide;
-    private readonly List<Point2D> _draftGuidePoints = new();
+    private readonly List<Point2D> _draftGuideCurve = new();
 
     public static readonly DependencyProperty SheetProperty =
         DependencyProperty.Register(nameof(Sheet), typeof(SheetModel), typeof(CncCanvasControl),
@@ -47,10 +49,6 @@ public sealed class CncCanvasControl : FrameworkElement
         DependencyProperty.Register(nameof(PartGapMm), typeof(double), typeof(CncCanvasControl),
             new FrameworkPropertyMetadata(8.0, OnVisualDataChanged));
 
-    public static readonly DependencyProperty BitDiameterMmProperty =
-        DependencyProperty.Register(nameof(BitDiameterMm), typeof(double), typeof(CncCanvasControl),
-            new FrameworkPropertyMetadata(6.0, OnVisualDataChanged));
-
     public static readonly DependencyProperty EnableCollisionStopProperty =
         DependencyProperty.Register(nameof(EnableCollisionStop), typeof(bool), typeof(CncCanvasControl),
             new FrameworkPropertyMetadata(true));
@@ -61,6 +59,10 @@ public sealed class CncCanvasControl : FrameworkElement
 
     public static readonly DependencyProperty ToolpathStepsProperty =
         DependencyProperty.Register(nameof(ToolpathSteps), typeof(IReadOnlyList<ToolpathStep>), typeof(CncCanvasControl),
+            new FrameworkPropertyMetadata(null, OnVisualDataChanged));
+
+    public static readonly DependencyProperty GuideCurvePointsProperty =
+        DependencyProperty.Register(nameof(GuideCurvePoints), typeof(IReadOnlyList<Point2D>), typeof(CncCanvasControl),
             new FrameworkPropertyMetadata(null, OnVisualDataChanged));
 
     public static readonly DependencyProperty ActiveStepIndexProperty =
@@ -83,17 +85,13 @@ public sealed class CncCanvasControl : FrameworkElement
         DependencyProperty.Register(nameof(IsPlacingKeepOut), typeof(bool), typeof(CncCanvasControl),
             new FrameworkPropertyMetadata(false));
 
-    public static readonly DependencyProperty IsDrawingGuideCurveProperty =
-        DependencyProperty.Register(nameof(IsDrawingGuideCurve), typeof(bool), typeof(CncCanvasControl),
-            new FrameworkPropertyMetadata(false, OnVisualDataChanged));
+    public static readonly DependencyProperty IsDrawingGuideCurveModeProperty =
+        DependencyProperty.Register(nameof(IsDrawingGuideCurveMode), typeof(bool), typeof(CncCanvasControl),
+            new FrameworkPropertyMetadata(false));
 
     public static readonly DependencyProperty IsManualNumberingModeProperty =
         DependencyProperty.Register(nameof(IsManualNumberingMode), typeof(bool), typeof(CncCanvasControl),
-            new FrameworkPropertyMetadata(false, OnVisualDataChanged));
-
-    public static readonly DependencyProperty GuideCurvePointsProperty =
-        DependencyProperty.Register(nameof(GuideCurvePoints), typeof(IReadOnlyList<Point2D>), typeof(CncCanvasControl),
-            new FrameworkPropertyMetadata(null, OnVisualDataChanged));
+            new FrameworkPropertyMetadata(false));
 
     public static readonly DependencyProperty RenderVersionProperty =
         DependencyProperty.Register(nameof(RenderVersion), typeof(int), typeof(CncCanvasControl),
@@ -117,12 +115,6 @@ public sealed class CncCanvasControl : FrameworkElement
         set => SetValue(PartGapMmProperty, value);
     }
 
-    public double BitDiameterMm
-    {
-        get => (double)GetValue(BitDiameterMmProperty);
-        set => SetValue(BitDiameterMmProperty, value);
-    }
-
     public bool EnableCollisionStop
     {
         get => (bool)GetValue(EnableCollisionStopProperty);
@@ -139,6 +131,12 @@ public sealed class CncCanvasControl : FrameworkElement
     {
         get => (IReadOnlyList<ToolpathStep>?)GetValue(ToolpathStepsProperty);
         set => SetValue(ToolpathStepsProperty, value);
+    }
+
+    public IReadOnlyList<Point2D>? GuideCurvePoints
+    {
+        get => (IReadOnlyList<Point2D>?)GetValue(GuideCurvePointsProperty);
+        set => SetValue(GuideCurvePointsProperty, value);
     }
 
     public int ActiveStepIndex
@@ -171,22 +169,16 @@ public sealed class CncCanvasControl : FrameworkElement
         set => SetValue(IsPlacingKeepOutProperty, value);
     }
 
-    public bool IsDrawingGuideCurve
+    public bool IsDrawingGuideCurveMode
     {
-        get => (bool)GetValue(IsDrawingGuideCurveProperty);
-        set => SetValue(IsDrawingGuideCurveProperty, value);
+        get => (bool)GetValue(IsDrawingGuideCurveModeProperty);
+        set => SetValue(IsDrawingGuideCurveModeProperty, value);
     }
 
     public bool IsManualNumberingMode
     {
         get => (bool)GetValue(IsManualNumberingModeProperty);
         set => SetValue(IsManualNumberingModeProperty, value);
-    }
-
-    public IReadOnlyList<Point2D>? GuideCurvePoints
-    {
-        get => (IReadOnlyList<Point2D>?)GetValue(GuideCurvePointsProperty);
-        set => SetValue(GuideCurvePointsProperty, value);
     }
 
     public int RenderVersion
@@ -200,10 +192,10 @@ public sealed class CncCanvasControl : FrameworkElement
     public event EventHandler<Point2D>? KeepOutZoneClicked;
     public event EventHandler<string>? InteractionStatusChanged;
     public event EventHandler? LayoutModified;
-    public event EventHandler<List<Point2D>>? GuideCurveCompleted;
-    public event EventHandler<PartPlacement>? PartManualOrderClicked;
-    public event EventHandler<int>? ToolpathStepJumpRequested;
-    public event EventHandler<int>? StepDeltaKeyRequested;
+    public event EventHandler<List<Point2D>>? GuideCurveDrawn;
+    public event EventHandler<PartPlacement>? ManualNumberPartClicked;
+    public event EventHandler<int>? StepJumpRequested;
+    public event EventHandler<int>? KeyboardStepDeltaRequested;
 
     public CncCanvasControl()
     {
@@ -322,12 +314,12 @@ public sealed class CncCanvasControl : FrameworkElement
         }
         else if (e.Key == Key.Left)
         {
-            StepDeltaKeyRequested?.Invoke(this, -1);
+            KeyboardStepDeltaRequested?.Invoke(this, -1);
             e.Handled = true;
         }
         else if (e.Key == Key.Right)
         {
-            StepDeltaKeyRequested?.Invoke(this, 1);
+            KeyboardStepDeltaRequested?.Invoke(this, 1);
             e.Handled = true;
         }
     }
@@ -397,32 +389,35 @@ public sealed class CncCanvasControl : FrameworkElement
             _highlightedFocusPoint = null;
             var worldPt = ScreenToWorld(e.GetPosition(this));
 
+            // 1. Shift + ЛКМ: мгновенный прыжок таймлайна к кликнутому контуру
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && ToolpathSteps is { Count: > 0 })
             {
-                int hitStep = FindClosestToolpathStep(worldPt, ToolpathSteps);
-                if (hitStep >= 0)
+                int stepIdx = FindClosestToolpathStep(worldPt);
+                if (stepIdx >= 0)
                 {
-                    ToolpathStepJumpRequested?.Invoke(this, hitStep);
+                    StepJumpRequested?.Invoke(this, stepIdx);
                     e.Handled = true;
                     return;
                 }
             }
 
-            if (IsPlacingKeepOut)
+            // 2. Режим рисования ручной направляющей кривой/стрелки
+            if (IsDrawingGuideCurveMode)
             {
-                KeepOutZoneClicked?.Invoke(this, worldPt);
+                _isDrawingGuide = true;
+                _draftGuideCurve.Clear();
+                _draftGuideCurve.Add(worldPt);
+                CaptureMouse();
+                Cursor = Cursors.Pen;
+                Redraw();
                 e.Handled = true;
                 return;
             }
 
-            if (IsDrawingGuideCurve)
+            // 3. Режим расстановки зон саморезов
+            if (IsPlacingKeepOut)
             {
-                _isDrawingGuide = true;
-                _draftGuidePoints.Clear();
-                _draftGuidePoints.Add(worldPt);
-                CaptureMouse();
-                Cursor = Cursors.Pen;
-                Redraw();
+                KeepOutZoneClicked?.Invoke(this, worldPt);
                 e.Handled = true;
                 return;
             }
@@ -437,10 +432,14 @@ public sealed class CncCanvasControl : FrameworkElement
                 }
             }
 
-            if (IsManualNumberingMode && hit != null)
+            // 4. Режим ручной клик-нумерации (1 -> 2 -> 3...)
+            if (IsManualNumberingMode)
             {
-                PartManualOrderClicked?.Invoke(this, hit);
-                Redraw();
+                if (hit != null)
+                {
+                    ManualNumberPartClicked?.Invoke(this, hit);
+                    Redraw();
+                }
                 e.Handled = true;
                 return;
             }
@@ -485,9 +484,9 @@ public sealed class CncCanvasControl : FrameworkElement
 
         if (_isDrawingGuide)
         {
-            if (_draftGuidePoints.Count == 0 || _draftGuidePoints[^1].DistanceTo(worldPt) >= 6.0)
+            if (_draftGuideCurve.Count == 0 || _draftGuideCurve[^1].DistanceTo(worldPt) >= Math.Max(4.0, 6.0 / _zoom))
             {
-                _draftGuidePoints.Add(worldPt);
+                _draftGuideCurve.Add(worldPt);
                 Redraw();
             }
             return;
@@ -540,11 +539,11 @@ public sealed class CncCanvasControl : FrameworkElement
             ReleaseMouseCapture();
             Cursor = Cursors.Cross;
 
-            if (_draftGuidePoints.Count >= 2)
+            if (_draftGuideCurve.Count >= 2)
             {
-                GuideCurveCompleted?.Invoke(this, new List<Point2D>(_draftGuidePoints));
+                GuideCurveDrawn?.Invoke(this, new List<Point2D>(_draftGuideCurve));
             }
-            _draftGuidePoints.Clear();
+            _draftGuideCurve.Clear();
             Redraw();
             e.Handled = true;
             return;
@@ -569,45 +568,28 @@ public sealed class CncCanvasControl : FrameworkElement
         }
     }
 
-    private int FindClosestToolpathStep(Point2D worldPt, IReadOnlyList<ToolpathStep> steps)
+    private int FindClosestToolpathStep(Point2D worldPt)
     {
-        double maxPickDistMm = Math.Max(8.0, 14.0 / _zoom);
-        double bestDistSq = maxPickDistMm * maxPickDistMm;
-        int bestStep = -1;
+        if (ToolpathSteps == null || ToolpathSteps.Count == 0) return -1;
 
-        for (int i = 0; i < steps.Count; i++)
+        int bestIdx = -1;
+        double bestDistSq = double.PositiveInfinity;
+
+        for (int i = 0; i < ToolpathSteps.Count; i++)
         {
-            var pts = steps[i].WorldPoints;
-            if (pts.Count < 2) continue;
-
-            for (int k = 0; k < pts.Count; k++)
+            var pts = ToolpathSteps[i].WorldPoints;
+            for (int v = 0; v < pts.Count; v++)
             {
-                var a = pts[k];
-                var b = pts[(k + 1) % pts.Count];
-                double dSq = PointToSegmentDistanceSq(worldPt, a, b);
+                double dSq = worldPt.DistanceSquaredTo(pts[v]);
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
-                    bestStep = i;
+                    bestIdx = i;
                 }
             }
         }
 
-        return bestStep;
-    }
-
-    private static double PointToSegmentDistanceSq(Point2D p, Point2D a, Point2D b)
-    {
-        double abx = b.X - a.X;
-        double aby = b.Y - a.Y;
-        double lenSq = abx * abx + aby * aby;
-        if (lenSq < 1e-9) return p.DistanceSquaredTo(a);
-        double t = Math.Clamp(((p.X - a.X) * abx + (p.Y - a.Y) * aby) / lenSq, 0.0, 1.0);
-        double px = a.X + t * abx;
-        double py = a.Y + t * aby;
-        double dx = p.X - px;
-        double dy = p.Y - py;
-        return dx * dx + dy * dy;
+        return bestIdx;
     }
 
     public void Redraw()
@@ -634,10 +616,15 @@ public sealed class CncCanvasControl : FrameworkElement
 
         DrawParts(dc, Sheet, vis, dpi);
 
-        if (vis.ShowRapidMoves || vis.ShowCutNumbers || ActiveStepIndex >= 0)
+        if (vis.ShowRapidMoves || vis.ShowCutNumbers)
             DrawToolpathOverlay(dc, vis, dpi);
 
-        DrawGuideCurve(dc);
+        // Отрисовка направляющей стрелки маршрута
+        var activeGuide = _isDrawingGuide && _draftGuideCurve.Count >= 2
+            ? (IReadOnlyList<Point2D>)_draftGuideCurve
+            : GuideCurvePoints;
+        if (activeGuide is { Count: >= 2 })
+            DrawGuideCurve(dc, activeGuide);
 
         if (vis.ShowPreflightErrors && PreflightIssues is { Count: > 0 })
             DrawPreflightIssues(dc, PreflightIssues);
@@ -782,17 +769,14 @@ public sealed class CncCanvasControl : FrameworkElement
     private void DrawParts(DrawingContext dc, SheetModel sheet, LayerVisibilityState vis, double dpi)
     {
         bool dimBackground = DimOutsideWindow && ActiveStepIndex >= 0 && ToolpathSteps is { Count: > 0 };
-        byte baseAlpha = dimBackground ? (byte)34 : (byte)255;
+        byte baseAlpha = dimBackground ? (byte)36 : (byte)255;
 
-        var outerColor = dimBackground ? Color.FromArgb(baseAlpha, 148, 163, 184) : Color.FromArgb(255, 6, 182, 212);
-        var holeColor = dimBackground ? Color.FromArgb(baseAlpha, 148, 163, 184) : Color.FromArgb(255, 245, 158, 11);
-
-        var outerPen = new Pen(new SolidColorBrush(outerColor), 1.6);
+        var outerPen = new Pen(new SolidColorBrush(Color.FromArgb(baseAlpha, 6, 182, 212)), 1.6);
         var selectedPen = new Pen(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 2.4);
         var barrierPen = new Pen(new SolidColorBrush(Color.FromRgb(251, 191, 36)), 2.6);
         var collisionPen = new Pen(new SolidColorBrush(Color.FromRgb(239, 68, 68)), 2.5);
-        var holePen = new Pen(new SolidColorBrush(holeColor), 1.4);
-        var haloPen = new Pen(new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)20 : (byte)115, 34, 211, 238)), 1.1)
+        var holePen = new Pen(new SolidColorBrush(Color.FromArgb(baseAlpha, 245, 158, 11)), 1.4);
+        var haloPen = new Pen(new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)20 : (byte)110, 34, 211, 238)), 1.1)
         {
             DashStyle = DashStyles.Dash
         };
@@ -812,12 +796,12 @@ public sealed class CncCanvasControl : FrameworkElement
         var selectedFill = new SolidColorBrush(Color.FromArgb(65, 56, 189, 248));
         var collisionFill = new SolidColorBrush(Color.FromArgb(85, 239, 68, 68));
         var haloFill = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)5 : (byte)16, 6, 182, 212));
-        var holeFill = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)14 : (byte)65, 15, 23, 42));
-        var grainBrush = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)60 : (byte)255, 168, 85, 247));
-        var numberBrush = new SolidColorBrush(ThemeManager.IsDarkTheme
-            ? Color.FromArgb(dimBackground ? (byte)85 : (byte)240, 226, 232, 240)
-            : Color.FromArgb(dimBackground ? (byte)85 : (byte)240, 15, 23, 42));
-        var badgeBg = new SolidColorBrush(ThemeManager.IsDarkTheme ? Color.FromArgb(185, 15, 23, 42) : Color.FromArgb(200, 255, 255, 255));
+        var holeFill = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)15 : (byte)65, 15, 23, 42));
+        var grainBrush = new SolidColorBrush(Color.FromRgb(168, 85, 247));
+        var badgeBg = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)70 : (byte)215, 15, 23, 42));
+        var badgeBorder = new Pen(new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)70 : (byte)220, 6, 182, 212)), 1.2);
+        badgeBorder.Freeze();
+        var numberBrush = new SolidColorBrush(Color.FromArgb(dimBackground ? (byte)95 : (byte)255, 241, 245, 249));
         var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         foreach (var placement in sheet.Placements)
@@ -864,9 +848,9 @@ public sealed class CncCanvasControl : FrameworkElement
 
             if (vis.ShowCutNumbers && placement.CutOrderIndex > 0)
             {
-                var ft = new FormattedText($"#{placement.CutOrderIndex}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 11, numberBrush, dpi);
-                var pillRect = new Rect(centerScreen.X - ft.Width * 0.5 - 5, centerScreen.Y - ft.Height * 0.5 - 2, ft.Width + 10, ft.Height + 4);
-                dc.DrawRoundedRectangle(badgeBg, null, pillRect, 4, 4);
+                var ft = new FormattedText($"{placement.CutOrderIndex}", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 11, numberBrush, dpi);
+                double r = Math.Max(10.0, Math.Max(ft.Width, ft.Height) * 0.65);
+                dc.DrawEllipse(badgeBg, badgeBorder, centerScreen, r, r);
                 dc.DrawText(ft, new Point(centerScreen.X - ft.Width * 0.5, centerScreen.Y - ft.Height * 0.5));
             }
 
@@ -874,7 +858,7 @@ public sealed class CncCanvasControl : FrameworkElement
             {
                 string badge = placement.Definition.RotationMode == RotationMode.Locked0 ? "🔒 0°" : "↕ 0/180°";
                 var ft = new FormattedText(badge, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 10, grainBrush, dpi);
-                dc.DrawText(ft, new Point(centerScreen.X - ft.Width * 0.5, centerScreen.Y + 10));
+                dc.DrawText(ft, new Point(centerScreen.X - ft.Width * 0.5, centerScreen.Y + 13));
             }
         }
     }
@@ -884,8 +868,8 @@ public sealed class CncCanvasControl : FrameworkElement
         if (ToolpathSteps == null || ToolpathSteps.Count == 0) return;
 
         int total = ToolpathSteps.Count;
-        bool scrubberActive = ActiveStepIndex >= 0;
-        int active = scrubberActive ? Math.Clamp(ActiveStepIndex, 0, total - 1) : total - 1;
+        bool hasScrubber = ActiveStepIndex >= 0;
+        int active = hasScrubber ? Math.Clamp(ActiveStepIndex, 0, total - 1) : total - 1;
         int win = TrailWindowSize <= 0 ? total : TrailWindowSize;
 
         for (int i = 0; i < total; i++)
@@ -893,22 +877,21 @@ public sealed class CncCanvasControl : FrameworkElement
             var step = ToolpathSteps[i];
             int delta = i - active;
 
-            bool inWindow = !scrubberActive ||
-                (TrailMode == TrailWindowMode.Trail
-                    ? (delta <= 0 && delta >= -win)
-                    : (Math.Abs(delta) <= win));
+            bool inWindow = !hasScrubber || (TrailMode == TrailWindowMode.Trail
+                ? (delta <= 0 && delta >= -win)
+                : (Math.Abs(delta) <= win));
 
             if (!inWindow)
                 continue;
 
-            byte alpha = 220;
+            byte alpha = 215;
             Color strokeColor;
 
-            if (scrubberActive)
+            if (hasScrubber)
             {
                 if (delta == 0)
                 {
-                    strokeColor = step.IsHole ? Color.FromRgb(251, 191, 36) : Color.FromRgb(34, 211, 238);
+                    strokeColor = Color.FromRgb(34, 211, 238);
                     alpha = 255;
                 }
                 else if (delta < 0)
@@ -916,14 +899,14 @@ public sealed class CncCanvasControl : FrameworkElement
                     double t = 1.0 - (Math.Abs(delta) / (double)(win + 1));
                     alpha = (byte)Math.Clamp(t * 215 + 35, 35, 245);
                     strokeColor = TrailMode == TrailWindowMode.Bracketing
-                        ? Color.FromRgb(96, 165, 250)
-                        : Color.FromRgb(6, 182, 212);
+                        ? Color.FromRgb(96, 165, 250) // Приглушённый синий (пройденные шаги)
+                        : (step.IsHole ? Color.FromRgb(245, 158, 11) : Color.FromRgb(6, 182, 212));
                 }
                 else
                 {
                     double t = 1.0 - (delta / (double)(win + 1));
-                    alpha = (byte)Math.Clamp(t * 195 + 45, 45, 235);
-                    strokeColor = Color.FromRgb(52, 211, 153);
+                    alpha = (byte)Math.Clamp(t * 195 + 40, 40, 235);
+                    strokeColor = Color.FromRgb(52, 211, 153); // Полупрозрачный зелёный (следующие шаги)
                 }
             }
             else
@@ -931,90 +914,77 @@ public sealed class CncCanvasControl : FrameworkElement
                 strokeColor = step.IsHole ? Color.FromRgb(245, 158, 11) : Color.FromRgb(6, 182, 212);
             }
 
-            if (vis.ShowRapidMoves && step.RapidFromPreviousMm > 0.5)
+            if (vis.ShowRapidMoves && step.RapidFromPreviousMm > 0.1)
             {
-                var p1 = WorldToScreen(step.RapidStartPoint);
-                var p2 = WorldToScreen(step.EntryPoint);
-                var rapidColor = delta == 0 && scrubberActive
-                    ? Color.FromRgb(52, 211, 153)
-                    : Color.FromArgb(alpha, 16, 185, 129);
+                var pFrom = WorldToScreen(step.RapidStartPoint);
+                var pTo = WorldToScreen(step.EntryPoint);
+                Color rCol = (hasScrubber && delta > 0)
+                    ? Color.FromRgb(251, 191, 36)
+                    : Color.FromRgb(16, 185, 129);
 
-                var rapidPen = new Pen(new SolidColorBrush(rapidColor), delta == 0 && scrubberActive ? 1.8 : 1.1)
+                var rapidPen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, rCol.R, rCol.G, rCol.B)), delta == 0 && hasScrubber ? 1.8 : 1.2)
                 {
                     DashStyle = DashStyles.Dash
                 };
                 rapidPen.Freeze();
-                dc.DrawLine(rapidPen, p1, p2);
+                dc.DrawLine(rapidPen, pFrom, pTo);
 
-                if ((p2 - p1).Length > 26)
-                {
-                    DrawArrowHead(dc, p1, p2, new SolidColorBrush(rapidColor), 6.5);
-                }
+                if (vis.ShowCutNumbers)
+                    DrawArrowHead(dc, pFrom, pTo, new SolidColorBrush(Color.FromArgb(alpha, rCol.R, rCol.G, rCol.B)), 7.0);
             }
 
-            if (scrubberActive)
-            {
-                var stepPen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, strokeColor.R, strokeColor.G, strokeColor.B)), delta == 0 ? 3.0 : 1.9);
-                stepPen.Freeze();
-                dc.DrawGeometry(null, stepPen, BuildPolylineGeometry(step.WorldPoints, true));
+            var stepPen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, strokeColor.R, strokeColor.G, strokeColor.B)), delta == 0 && hasScrubber ? 2.8 : 1.9);
+            stepPen.Freeze();
+            dc.DrawGeometry(null, stepPen, BuildPolylineGeometry(step.WorldPoints, step.IsClosed));
 
-                if (delta == 0)
-                {
-                    var pt = WorldToScreen(step.EntryPoint);
-                    double bitPx = Math.Clamp((BitDiameterMm * 0.5) * _zoom, 4.5, 18.0);
-                    dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(90, 239, 68, 68)), new Pen(new SolidColorBrush(Color.FromRgb(239, 68, 68)), 2.0), pt, bitPx, bitPx);
-                    dc.DrawEllipse(Brushes.White, new Pen(new SolidColorBrush(Color.FromRgb(239, 68, 68)), 1.5), pt, 3.2, 3.2);
-                }
+            // Маркер точки врезания и фрезы на активном шаге
+            if (hasScrubber && delta == 0)
+            {
+                var pt = WorldToScreen(step.EntryPoint);
+                dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(80, 239, 68, 68)), null, pt, 12, 12);
+                dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(239, 68, 68)), new Pen(Brushes.White, 1.8), pt, 5.5, 5.5);
             }
         }
     }
 
-    private void DrawGuideCurve(DrawingContext dc)
+    private void DrawGuideCurve(DrawingContext dc, IReadOnlyList<Point2D> curve)
     {
-        IReadOnlyList<Point2D>? pts = _isDrawingGuide && _draftGuidePoints.Count >= 2
-            ? _draftGuidePoints
-            : GuideCurvePoints;
+        var guidePen = new Pen(new SolidColorBrush(Color.FromRgb(244, 114, 182)), 3.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round
+        };
+        guidePen.Freeze();
 
-        if (pts == null || pts.Count < 2) return;
+        var geom = BuildPolylineGeometry(curve, isClosed: false);
+        dc.DrawGeometry(null, guidePen, geom);
 
-        var brush = new SolidColorBrush(Color.FromRgb(192, 132, 252));
-        var pen = new Pen(brush, 2.6) { DashStyle = DashStyles.DashDot };
-        pen.Freeze();
-
-        var geom = BuildPolylineGeometry(pts, isClosed: false);
-        dc.DrawGeometry(null, pen, geom);
-
-        var startPt = WorldToScreen(pts[0]);
-        dc.DrawEllipse(brush, new Pen(Brushes.White, 1.5), startPt, 4.5, 4.5);
-
-        var prevPt = WorldToScreen(pts[^2]);
-        var endPt = WorldToScreen(pts[^1]);
-        DrawArrowHead(dc, prevPt, endPt, brush, 12.0);
+        var pPrev = WorldToScreen(curve[^2]);
+        var pEnd = WorldToScreen(curve[^1]);
+        DrawArrowHead(dc, pPrev, pEnd, new SolidColorBrush(Color.FromRgb(244, 114, 182)), 14.0);
     }
 
     private static void DrawArrowHead(DrawingContext dc, Point from, Point to, Brush brush, double size)
     {
-        var vec = to - from;
-        double len = vec.Length;
-        if (len < 1e-3) return;
-        vec /= len;
+        var v = to - from;
+        double len = v.Length;
+        if (len < size * 1.4) return;
 
-        var perp = new Vector(-vec.Y, vec.X);
-        var tip = from + (to - from) * 0.55;
-        if (size > 9.0) tip = to;
+        v /= len;
+        var perp = new Vector(-v.Y, v.X);
+        var tip = to - v * 3.0;
+        var left = tip - v * size + perp * (size * 0.45);
+        var right = tip - v * size - perp * (size * 0.45);
 
-        var pLeft = tip - vec * size + perp * (size * 0.45);
-        var pRight = tip - vec * size - perp * (size * 0.45);
-
-        var g = new StreamGeometry();
-        using (var ctx = g.Open())
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
         {
             ctx.BeginFigure(tip, true, true);
-            ctx.LineTo(pLeft, true, false);
-            ctx.LineTo(pRight, true, false);
+            ctx.LineTo(left, false, false);
+            ctx.LineTo(right, false, false);
         }
-        g.Freeze();
-        dc.DrawGeometry(brush, null, g);
+        geom.Freeze();
+        dc.DrawGeometry(brush, null, geom);
     }
 
     private void DrawPreflightIssues(DrawingContext dc, IReadOnlyList<PreflightIssue> issues)
