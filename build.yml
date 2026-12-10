@@ -1,0 +1,47 @@
+name: Build NestFlow CNC (.exe)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore NuGet dependencies
+        run: dotnet restore NestFlowCnc.csproj -r win-x64
+
+      - name: Build Release
+        run: dotnet build NestFlowCnc.csproj -c Release -r win-x64 --no-restore
+
+      - name: Publish Single-File Self-Contained EXE
+        run: >
+          dotnet publish NestFlowCnc.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=None
+          -p:DebugSymbols=false
+          -o ./publish
+
+      - name: Upload NestFlowCNC.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NestFlowCNC-win-x64
+          path: ./publish/NestFlowCNC.exe
+          if-no-files-found: error
