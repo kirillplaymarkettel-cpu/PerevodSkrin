@@ -9,7 +9,7 @@
     <LangVersion>12.0</LangVersion>
     <AssemblyName>NestFlowCNC</AssemblyName>
     <RootNamespace>NestFlowCnc</RootNamespace>
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
     <Authors>NestFlow CNC</Authors>
     <Product>NestFlow CNC</Product>
     <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**;Tests/**;publish\**;publish/**</DefaultItemExcludes>

@@ -254,6 +254,7 @@ public sealed class CorelDrawBridge
                     ct.ThrowIfCancellationRequested();
                     dynamic? placedShape = PlacePartInCorel(
                         app,
+                        doc,
                         cutLayer,
                         placement,
                         shapeIndex,
@@ -298,6 +299,7 @@ public sealed class CorelDrawBridge
 
     private dynamic? PlacePartInCorel(
         dynamic app,
+        dynamic doc,
         dynamic targetLayer,
         PartPlacement placement,
         Dictionary<int, dynamic> shapeIndex,
@@ -319,7 +321,7 @@ public sealed class CorelDrawBridge
 
         if (matchedShapes.Count == 0)
         {
-            dynamic? drawn = DrawPartCurvesInCorel(app, targetLayer, placement, bag);
+            dynamic? drawn = DrawPartCurvesInCorel(app, doc, targetLayer, placement, bag);
             if (drawn != null) stats.NewCurvesDrawn++;
             return drawn;
         }
@@ -387,11 +389,12 @@ public sealed class CorelDrawBridge
 
     private static dynamic? DrawPartCurvesInCorel(
         dynamic app,
+        dynamic doc,
         dynamic layer,
         PartPlacement placement,
         ComReleaseBag bag)
     {
-        dynamic curve = bag.Track(app.CreateCurve(layer.Page.Parent));
+        dynamic curve = bag.Track(app.CreateCurve(doc));
 
         void AppendLoop(IReadOnlyList<Point2D> pts, bool closed)
         {

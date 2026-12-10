@@ -179,6 +179,7 @@ public sealed class NfpTrueShapeNestingEngine : INestingEngine
 
                     foreach (var rec in placedRecords)
                     {
+                        if (movingNfpLocal.Count < 3 || rec.NfpPoly.Count < 3) continue;
                         var pairNfp = Clipper.MinkowskiDiff(movingNfpLocal, rec.NfpPoly, true);
                         foreach (var p in pairNfp)
                         {
@@ -188,6 +189,7 @@ public sealed class NfpTrueShapeNestingEngine : INestingEngine
 
                     foreach (var kp in keepOutPaths)
                     {
+                        if (movingNfpLocal.Count < 3 || kp.Count < 3) continue;
                         var kpNfp = Clipper.MinkowskiDiff(movingNfpLocal, kp, true);
                         foreach (var p in kpNfp)
                         {

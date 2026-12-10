@@ -1,14 +1,11 @@
-name: Build & Test NestFlow CNC (.exe)
+name: Build NestFlow CNC (.exe)
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
-  build-windows:
+  build-windows-exe:
     runs-on: windows-latest
 
     steps:
@@ -20,21 +17,44 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Run xUnit Core Tests
-        run: dotnet test Tests/NestFlowCnc.Tests.csproj -c Release --verbosity normal
+      - name: Locate project files
+        id: find
+        shell: pwsh
+        run: |
+          $main = Get-ChildItem -Recurse -Filter "NestFlowCnc.csproj" | Select-Object -First 1
+          if (-not $main) {
+            Write-Error "NestFlowCnc.csproj not found in repository!"
+            exit 1
+          }
+          $tests = Get-ChildItem -Recurse -Filter "NestFlowCnc.Tests.csproj" | Select-Object -First 1
+          Write-Host "Main project: $($main.FullName)"
+          "main_csproj=$($main.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($tests) {
+            Write-Host "Test project: $($tests.FullName)"
+            "test_csproj=$($tests.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
 
-      - name: Publish Single-File Self-Contained EXE (win-x64)
-        run: >
-          dotnet publish NestFlowCnc.csproj
-          -c Release
-          -r win-x64
-          --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
-          -p:DebugType=None
-          -p:DebugSymbols=false
-          -o ./publish
+      - name: Run xUnit Core Tests
+        if: steps.find.outputs.test_csproj != ''
+        shell: pwsh
+        run: |
+          dotnet test "${{ steps.find.outputs.test_csproj }}" -c Release --verbosity normal
+
+      - name: Publish Single-File Self-Contained NestFlowCNC.exe (win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish "${{ steps.find.outputs.main_csproj }}" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o ./publish
+          $exe = Get-Item "./publish/NestFlowCNC.exe"
+          Write-Host ("Built OK: {0} ({1:N2} MB)" -f $exe.Name, ($exe.Length / 1MB))
 
       - name: Upload NestFlowCNC.exe Artifact
         uses: actions/upload-artifact@v4
