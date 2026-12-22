@@ -1,7 +1,15 @@
-bin/
-obj/
-publish/
-.vs/
-*.user
-*.suo
-*.log
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Секреты подписи Release APK
+keystore.properties
+*.jks
+*.keystore
