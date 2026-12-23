@@ -1,0 +1,92 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller
+          if (Test-Path requirements.txt) { pip install -r requirements.txt }
+
+      - name: Build EXE with PyInstaller
+        shell: pwsh
+        run: |
+          $argsList = @("--noconfirm", "--clean", "--onefile", "--noconsole", "--name", "PerevodSkrin")
+          if (Test-Path icon.ico) { $argsList += "--icon=icon.ico" }
+          $argsList += "main.py"
+          pyinstaller @argsList
+
+          if (-not (Test-Path "dist/PerevodSkrin.exe")) {
+            Compress-Archive -Path "dist/PerevodSkrin/*" -DestinationPath "dist/PerevodSkrin.zip" -Force
+          }
+
+      - name: Prepare output file
+        id: prep
+        shell: pwsh
+        run: |
+          if (Test-Path "dist/PerevodSkrin.exe") {
+            $out = "dist/PerevodSkrin-build-${{ github.run_number }}.exe"
+            Copy-Item "dist/PerevodSkrin.exe" $out -Force
+          } else {
+            $out = "dist/PerevodSkrin-build-${{ github.run_number }}.zip"
+            Copy-Item "dist/PerevodSkrin.zip" $out -Force
+          }
+          echo "file=$out" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PerevodSkrin-windows-${{ github.run_number }}
+          path: ${{ steps.prep.outputs.file }}
+
+      - name: Create GitHub Release
+        id: rel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "exe-build-${{ github.run_number }}"
+          gh release create $tag "${{ steps.prep.outputs.file }}" --title "Windows Build #${{ github.run_number }}" --notes "Auto-build from Build Pult"
+          $url = "https://github.com/${{ github.repository }}/releases/tag/$tag"
+          echo "url=$url" >> $env:GITHUB_OUTPUT
+
+      - name: Send to Telegram
+        shell: pwsh
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          OUT_FILE: ${{ steps.prep.outputs.file }}
+          REL_URL: ${{ steps.rel.outputs.url }}
+          REPO_NAME: ${{ github.repository }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          if (-not $env:TG_TOKEN -or -not $env:TG_CHAT) {
+            Write-Host "Telegram secrets not configured. Skipping Telegram delivery."
+            exit 0
+          }
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $sizeMB = (Get-Item $env:OUT_FILE).Length / 1MB
+          if ($sizeMB -le 49) {
+            curl.exe -sS -F "chat_id=$env:TG_CHAT" -F "document=@$env:OUT_FILE" --form-string "caption=Windows EXE готов! Проект: $env:REPO_NAME | Сборка #$env:RUN_NUM" "https://api.telegram.org/bot$env:TG_TOKEN/sendDocument"
+          } else {
+            curl.exe -sS -X POST "https://api.telegram.org/bot$env:TG_TOKEN/sendMessage" --data-urlencode "chat_id=$env:TG_CHAT" --data-urlencode "text=Windows EXE собран (файл > 49 МБ). Скачать: $env:REL_URL"
+          }

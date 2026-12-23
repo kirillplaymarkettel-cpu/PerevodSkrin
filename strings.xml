@@ -1,0 +1,556 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Общие строки и действия -->
+    <string name="app_name">QuickLot</string>
+    <string name="common_info_cd">Информация</string>
+    <string name="common_autosaved">Сохранено</string>
+    <string name="common_optional_off">Выкл</string>
+    <string name="action_ok">Понятно</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_undo">Отменить</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_paste">Вставить</string>
+    <string name="action_back">Назад</string>
+    <string name="action_edit">Изменить</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_start">Старт</string>
+    <string name="action_pause">Пауза</string>
+    <string name="action_stop">Стоп</string>
+    <string name="action_hide">Скрыть</string>
+    <string name="action_open_app">Открыть</string>
+    <string name="action_open_and_write">Открыть / Написать</string>
+    <string name="action_write_short">Написать</string>
+    <string name="action_write_assist">Ассистент</string>
+    <string name="action_switch_template">Другой шаблон</string>
+    <string name="action_blacklist_seller">В ЧС продавца</string>
+
+    <!-- Относительное время -->
+    <string name="time_just_now">только что</string>
+    <string name="time_min_ago">%1$d мин назад</string>
+    <string name="time_hours_ago">%1$d ч назад</string>
+    <string name="time_days_ago">%1$d дн назад</string>
+
+    <!-- Нижняя навигация (Парящая капсула) -->
+    <string name="nav_monitor">Монитор</string>
+    <string name="nav_filters">Фильтры</string>
+    <string name="nav_templates">Шаблоны</string>
+    <string name="nav_settings">Настройки</string>
+
+    <!-- Режимы отклика -->
+    <string name="response_mode_one_click">1 клик (безопасный: буфер + Авито)</string>
+    <string name="response_mode_webview">Встроенный WebView (автоподстановка)</string>
+    <string name="response_mode_assist">Ассистент поверх Авито (Accessibility)</string>
+
+    <!-- Экран «Монитор» -->
+    <string name="monitor_screen_title">Монитор</string>
+    <string name="monitor_state_idle">Остановлен</string>
+    <string name="monitor_state_active">Мониторинг активен</string>
+    <string name="monitor_state_silent_night">Ночной тихий сбор</string>
+    <string name="monitor_state_paused_night">Ночная пауза</string>
+    <string name="monitor_state_paused_captcha">Пауза: Капча / Лимит IP</string>
+    <string name="monitor_state_paused_timeout">Пауза: лимит 6 ч Android</string>
+    <string name="monitor_state_paused">На паузе</string>
+
+    <string name="monitor_live_btn_start">Запустить мониторинг</string>
+    <string name="monitor_live_btn_resume">Продолжить мониторинг</string>
+    <string name="monitor_live_btn_active">Монитор работает</string>
+    <string name="monitor_live_scanning_task">Проверяю: %1$s…</string>
+    <string name="monitor_live_next_in_sec">Следующая проверка через %1$d с</string>
+    <string name="monitor_live_idle_subtitle">Активных поисков: %1$d</string>
+    <string name="monitor_timeout_tap_to_extend">Нажмите, чтобы продлить ещё на 6 часов</string>
+    <string name="monitor_compact_metrics">В ленте: %1$d (до %3$d/поиск) • Отсеяно: %2$d</string>
+
+    <string name="monitor_log_menu_cd">Лог находок .txt</string>
+    <string name="monitor_log_open_btn">Открыть лог .txt</string>
+    <string name="monitor_log_share_btn">Поделиться .txt</string>
+    <string name="monitor_share_log_chooser">Поделиться файлом находок</string>
+    <string name="monitor_notif_perm_hint">Разрешите уведомления для мгновенных сигналов о новых объявлениях.</string>
+    <string name="monitor_notif_perm_btn">Разрешить</string>
+    <string name="monitor_battery_hint_short">Отключите оптимизацию батареи, чтобы Android не усыплял мониторинг.</string>
+    <string name="monitor_battery_disable_short_btn">Настроить</string>
+
+    <string name="monitor_tasks_section_title">Поиски (%1$d)</string>
+    <string name="monitor_pick_on_avito_btn">Мини-браузер</string>
+    <string name="monitor_add_task_btn">Добавить поиск</string>
+    <string name="monitor_tasks_empty">Поисков пока нет. Нажмите сюда или на зелёный «+» сверху, чтобы добавить первый поиск.</string>
+    <string name="monitor_task_target_price_badge">Топ до %1$s</string>
+
+    <string name="monitor_listings_section_title">Лента находок (%1$d)</string>
+    <string name="monitor_clear_feed_cd">Очистить ленту</string>
+    <string name="monitor_clear_feed_title">Очистить ленту находок?</string>
+    <string name="monitor_clear_feed_msg">Текущие карточки исчезнут с экрана. Уже просмотренные объявления не прилетят повторно, а история сохранится в .txt логе.</string>
+    <string name="monitor_clear_feed_confirm">Очистить</string>
+    <string name="monitor_feed_filter_all">Все</string>
+    <string name="monitor_feed_filter_unreplied">Не написано</string>
+    <string name="monitor_feed_filter_show_bl">Показать ЧС</string>
+
+    <string name="monitor_add_demo_btn">+ Добавить демо-объявления</string>
+    <string name="monitor_listings_empty">Находок пока нет. Запустите мониторинг — новые объявления появятся здесь с фото. Нажатие по карточке откроет объявление во встроенном мини-браузере.</string>
+    <string name="monitor_battery_badge">АКБ %1$d%%</string>
+    <string name="monitor_badge_top_price">Топ-цена</string>
+    <string name="monitor_badge_blacklisted">ЧС</string>
+    <string name="monitor_reply_status_sent">Отправлено</string>
+    <string name="monitor_template_preview_prefix">Шаблон: %1$s</string>
+
+    <string name="monitor_task_dialog_add_title">Новый поиск</string>
+    <string name="monitor_task_dialog_edit_title">Редактировать поиск</string>
+    <string name="monitor_task_open_browser_btn">Открыть в мини-браузере (Авито, OLX, eBay…)</string>
+    <string name="monitor_task_name_label">Короткое название</string>
+    <string name="monitor_task_name_hint">Например: iPhone 15 Pro или Мышка</string>
+    <string name="monitor_task_url_label">Ссылка поиска</string>
+    <string name="monitor_task_url_hint">https://www.avito.ru/… или olx / ebay</string>
+    <string name="monitor_task_target_price_label">Топ-цена до (₽, опционально)</string>
+    <string name="monitor_err_name_blank">Введите название поиска.</string>
+    <string name="monitor_err_url_blank">Вставьте ссылку или выберите в мини-браузере.</string>
+    <string name="monitor_err_url_invalid">Введите корректную ссылку поиска (avito.ru, olx, ebay и др.).</string>
+
+    <!-- Универсальные числовые диапазоны внутри задачи -->
+    <string name="monitor_numeric_rules_title">Числовые диапазоны (опционально)</string>
+    <string name="monitor_numeric_rules_info" formatted="false">Привязываются только к этому поиску, чтобы не мешать другим товарам.\n\nПример: введите слово «АКБ» и диапазон «80» — «90». Программа сама распознает все варианты написания: АКБ85, АКБ 85, АКБ-85, АКБ - 85, АКБ: 85%, 85% АКБ.\n\nПодходит для любых параметров: «ОЗУ» 16–32, «БП» 650–850, «год» 2021–2025 и т.д.</string>
+    <string name="monitor_numeric_keyword_label">Ключевое слово (АКБ, ОЗУ, год…)</string>
+    <string name="monitor_numeric_keyword_hint">Например: АКБ</string>
+    <string name="monitor_numeric_from">От</string>
+    <string name="monitor_numeric_to">До</string>
+    <string name="monitor_numeric_show_missing">Показывать, если слово не указано</string>
+    <string name="monitor_numeric_add_rule_btn">Добавить диапазон</string>
+
+    <string name="monitor_dup_seller_dialog_title">Этому продавцу уже писали</string>
+    <string name="monitor_dup_seller_dialog_body">За последние 24 часа вы уже открывали чат или отправляли сообщение этому аккаунту продавца. Всё равно продолжить?</string>
+    <string name="monitor_dup_seller_dialog_confirm">Всё равно написать</string>
+
+    <string name="monitor_toast_task_saved">Поиск сохранён.</string>
+    <string name="monitor_toast_demo_added">Добавлены демо-объявления в ленту Монитора.</string>
+    <string name="monitor_toast_blacklisted">Продавец добавлен в ЧС.</string>
+    <string name="monitor_toast_feed_cleared">Лента очищена.</string>
+    <string name="monitor_toast_no_enabled_tasks">Добавьте и включите хотя бы один поиск перед запуском.</string>
+    <string name="monitor_toast_template_switched">Шаблон: %1$s</string>
+    <string name="monitor_toast_no_active_templates">Нет активных шаблонов сообщений. Включите хотя бы один во вкладке «Шаблоны».</string>
+    <string name="monitor_toast_copied_preview">Скопировано: %1$s…</string>
+    <string name="monitor_toast_log_not_created">Лог-файл ещё пуст — он создастся при первой находке.</string>
+    <string name="monitor_toast_no_app_for_txt">На устройстве не найдено приложение для открытия .txt файлов.</string>
+    <string name="monitor_warn_seller_24h">Защита от спама: этому продавцу уже писали за последние 24 часа.</string>
+    <string name="monitor_warn_hourly_limit">Достигнут лимит отправки: %1$d из %2$d сообщений в час.</string>
+
+    <!-- Диагностика капчи -->
+    <string name="monitor_captcha_reason_label">Причина паузы: %1$s</string>
+    <string name="monitor_captcha_reason_unknown">Проверка Авито / лимит IP</string>
+    <string name="monitor_captcha_action_hint">Нажмите «Пройти капчу», чтобы решить проверку во встроенном окне и передать куки в парсер, либо смените IP (авиарежим) и нажмите «Повторить сейчас».</string>
+    <string name="monitor_solve_captcha_btn">Пройти капчу</string>
+    <string name="monitor_retry_now_btn">Повторить сейчас</string>
+    <string name="monitor_last_error_label">Ошибка сети: %1$s</string>
+    <string name="monitor_toast_restarted">Мониторинг перезапущен.</string>
+
+    <!-- Единый встроенный мини-браузер -->
+    <string name="browser_title_pick_search">Мини-браузер</string>
+    <string name="browser_address_hint">Адрес сайта или поиск Google…</string>
+    <string name="browser_pick_grab_short_btn">Забрать</string>
+    <string name="browser_title_view_listing">Просмотр объявления</string>
+    <string name="browser_context_add_stopword">В стоп-слова</string>
+    <string name="browser_btn_add_blacklist">В ЧС</string>
+    <string name="browser_btn_in_blacklist">В ЧС</string>
+    <string name="browser_pick_hint">Выберите город, товар, цену и сортировку «По дате» на сайте, затем нажмите кнопку ниже.</string>
+    <string name="browser_pick_grab_btn">Забрать эту ссылку</string>
+    <string name="browser_pick_invalid_url">Откройте страницу поиска с объявлениями (не пустую главную страницу).</string>
+    <string name="browser_view_selection_hint">Подсказка: зажмите любое слово в тексте → «В стоп-слова». Кнопка ЧС сверху справа.</string>
+    <string name="browser_remove_bl_title">Убрать продавца из ЧС?</string>
+    <string name="browser_remove_bl_msg">Этот аккаунт продавца уже находится в вашем чёрном списке. Переместить его в Корзину?</string>
+    <string name="browser_remove_bl_confirm">Убрать из ЧС</string>
+    <string name="browser_toast_seller_blacklisted">Аккаунт добавлен в чёрный список!</string>
+    <string name="browser_toast_seller_removed">Продавец перемещён в Корзину.</string>
+    <string name="browser_toast_stopword_added">В стоп-слова добавлено: «%1$s»</string>
+    <string name="browser_toast_stopword_exists">Уже есть в стоп-словах: «%1$s»</string>
+
+    <string name="captcha_solver_title">Проверка Авито (Капча)</string>
+    <string name="captcha_solver_reload_cd">Обновить страницу</string>
+    <string name="captcha_solver_hint_instructions">Решите проверку ниже. Как только появятся объявления, нажмите «Готово — продолжить» — антибот-куки передадутся в парсер без входа в аккаунт.</string>
+    <string name="captcha_solver_hint_solved">Объявления загрузились! Нажмите «Готово — продолжить», чтобы передать куки и возобновить мониторинг.</string>
+    <string name="captcha_solver_done_btn">Готово — продолжить</string>
+    <string name="captcha_solver_toast_cookies_transferred">Антибот-куки обновлены (%1$d), мониторинг перезапущен.</string>
+    <string name="captcha_solver_toast_restarted_no_cookies">Мониторинг перезапущен.</string>
+
+    <!-- Единая Корзина -->
+    <string name="trash_screen_title">Корзина</string>
+    <string name="trash_empty_all_btn">Очистить всё</string>
+    <string name="trash_empty_state">Корзина пуста. Удалённые поиски, шаблоны, ЧС и стоп-слова попадают сюда, чтобы их можно было вернуть.</string>
+    <string name="trash_group_tasks">Поиски (%1$d)</string>
+    <string name="trash_group_templates">Шаблоны (%1$d)</string>
+    <string name="trash_group_blacklist">Чёрный список (%1$d)</string>
+    <string name="trash_group_stopwords">Стоп-слова (%1$d)</string>
+    <string name="trash_restore_cd">Восстановить</string>
+    <string name="trash_empty_confirm_title">Очистить корзину навсегда?</string>
+    <string name="trash_empty_confirm_msg">Все элементы в корзине будут удалены без возможности восстановления.</string>
+    <string name="trash_moved_item_snackbar">В корзине: %1$s</string>
+    <string name="trash_toast_restored">Восстановлено из корзины.</string>
+    <string name="trash_toast_emptied">Корзина очищена.</string>
+
+    <!-- Уведомления -->
+    <string name="notif_channel_status_name">Статус мониторинга</string>
+    <string name="notif_channel_status_desc">Постоянное тихое уведомление о работе фонового сервиса.</string>
+    <string name="notif_channel_listings_name">Новые объявления</string>
+    <string name="notif_channel_listings_desc">Мгновенные оповещения о подходящих находках.</string>
+    <string name="notif_channel_alerts_name">Предупреждения и отчёты</string>
+    <string name="notif_channel_alerts_desc">Капча Авито, напоминание о продлении 6 ч и автоотправка.</string>
+    <string name="notif_status_content">Проверка: %1$s • Найдено за сессию: %2$d</string>
+    <string name="notif_listings_batch_title">Найдено %1$d новых объявлений</string>
+    <string name="notif_listings_batch_body">Откройте QuickLot, чтобы посмотреть %1$d свежих находок.</string>
+    <string name="notif_captcha_title">Авито запросил проверку / капчу</string>
+    <string name="notif_captcha_body">Мониторинг на паузе. Откройте приложение и нажмите «Пройти капчу» или смените IP.</string>
+    <string name="notif_night_summary_title">Ночной тихий сбор завершён</string>
+    <string name="notif_night_summary_body">За ночь найдено %1$d объявлений. Откройте ленту или лог .txt.</string>
+    <string name="notif_extend_55h_title">Продлите мониторинг ещё на 6 часов</string>
+    <string name="notif_extend_55h_body">В режиме dataSync прошло 5,5 ч. Откройте приложение на секунду, чтобы обновить таймер Android 15 (или включите «Безлимитный specialUse» в Настройках).</string>
+    <string name="notif_timeout_6h_title">Мониторинг остановлен (лимит 6 ч)</string>
+    <string name="notif_timeout_6h_body">Нажмите, чтобы открыть QuickLot и продолжить мониторинг.</string>
+    <string name="notif_autoreply_title">Сообщение отправлено</string>
+    <string name="notif_autoreply_body">Отклик успешно отправлен по объявлению: %1$s</string>
+
+    <!-- Экран «Фильтры» -->
+    <string name="filters_screen_title">Фильтры и ЧС</string>
+    <string name="filters_master_paused_subtitle">Временно выключено тумблером</string>
+    <string name="filters_blacklist_master_paused">ЧС выключен — перекупы видны серыми</string>
+    <string name="filters_chip_tap_pause_hint">Нажмите на слово, чтобы поставить на паузу (серое) / включить (красное). Крестик убирает в Корзину.</string>
+    <string name="filters_bl_tap_pause_hint">Нажмите на аккаунт, чтобы временно поставить его на паузу. Крестик убирает в Корзину.</string>
+
+    <string name="filters_stopwords_title">Стоп-слова</string>
+    <string name="filters_stopwords_subtitle_v2">Активно %1$d из %2$d</string>
+    <string name="filters_stopwords_help">Если активное стоп-слово встретится в заголовке или описании, объявление отсеется.\n\n• Тумблер в шапке временно выключает все стоп-слова без удаления.\n• Нажатие по отдельному чипу ставит его на паузу.\n• Пресеты и .txt суммируются без дубликатов.</string>
+    <string name="filters_stopwords_input_label">Новое стоп-слово или фраза</string>
+    <string name="filters_stopwords_input_hint">Можно через запятую</string>
+    <string name="filters_presets_label">Готовые шаблоны (суммируются):</string>
+    <string name="filters_preset_resellers">Перекупы и магазины</string>
+    <string name="filters_preset_defects">Дефекты и ремонты</string>
+    <string name="filters_preset_exchange">Обмен и аксессуары</string>
+    <string name="filters_stopwords_empty">Список пуст. Загрузите шаблон выше, добавьте вручную или выделите слово прямо в мини-браузере.</string>
+    <string name="filters_import_txt_btn">Импорт .txt</string>
+    <string name="filters_export_txt_btn">Экспорт .txt</string>
+    <string name="filters_clear_all_btn">В корзину</string>
+    <string name="filters_clear_stopwords_title">Убрать все стоп-слова в Корзину?</string>
+    <string name="filters_clear_stopwords_msg">Все текущие стоп-слова переместятся в Корзину, откуда их можно восстановить.</string>
+
+    <string name="filters_required_words_label">Обязательные слова в заголовке (через запятую)</string>
+    <string name="filters_whitewords_title">Ключевые и белые слова</string>
+    <string name="filters_whitewords_subtitle">Белых слов: %1$d</string>
+    <string name="filters_whitewords_help">Необязательный фильтр. Сохраняется автоматически. Оставьте пустым, чтобы не пропускать короткие объявления частников.\n\nДля числовых параметров вроде «АКБ 80–90» используйте индивидуальные диапазоны внутри каждого поиска.</string>
+    <string name="filters_whitewords_hint">Оставьте пустым, если не хотите ограничивать короткие описания частников.</string>
+    <string name="filters_whitewords_input_label">Белые слова (через запятую)</string>
+    <string name="filters_whitewords_mode_any_short">Любое (ИЛИ)</string>
+    <string name="filters_whitewords_mode_all_short">Все сразу (И)</string>
+
+    <string name="filters_seller_title">Фильтр продавца</string>
+    <string name="filters_seller_subtitle">Рейтинг, отзывы, возраст и число лотов</string>
+    <string name="filters_seller_help">Отсекает коммерческие магазины и перекупов с десятками активных объявлений. Все поля сохраняются автоматически — пустое поле означает «выключено».</string>
+    <string name="filters_seller_private_only">Только частные лица (скрывать Магазины)</string>
+    <string name="filters_seller_rating_toggle">Ограничить минимальный рейтинг</string>
+    <string name="filters_seller_rating_value">Минимальный рейтинг: от %1$s</string>
+    <string name="filters_seller_min_reviews_clean">Минимум отзывов</string>
+    <string name="filters_seller_show_no_reviews">Показывать продавцов без отзывов (0)</string>
+    <string name="filters_seller_min_age_months">На Авито от (мес.)</string>
+    <string name="filters_seller_max_listings">Макс. активных лотов</string>
+
+    <string name="filters_blacklist_title">Чёрный список (ЧС)</string>
+    <string name="filters_blacklist_subtitle_v2">Активно %1$d из %2$d</string>
+    <string name="filters_blacklist_help">Блокировка работает строго по каноническому ID профиля (avito.ru/user/… или avito.ru/brands/…), а не по имени.\n\n• Тумблер в шапке временно выключает ЧС, показывая перекупов серыми в ленте для сравнения цен.\n• Добавлять перекупов удобнее всего в 1 клик прямо во встроенном мини-браузере.</string>
+    <string name="filters_blacklist_input_label">Ссылки на профили продавцов</string>
+    <string name="filters_blacklist_input_hint">По одной ссылке на строку (https://www.avito.ru/user/…)</string>
+    <string name="filters_blacklist_add_btn">Добавить в ЧС</string>
+    <string name="filters_blacklist_clear_btn">Очистить ЧС</string>
+    <string name="filters_blacklist_clear_title">Убрать весь ЧС в Корзину?</string>
+    <string name="filters_blacklist_clear_msg">Все аккаунты продавцов переместятся в Корзину, откуда их можно восстановить.</string>
+    <string name="filters_blacklist_search_label">Поиск по ID или заметке</string>
+    <string name="filters_blacklist_empty">В чёрном списке пока нет записей.</string>
+    <string name="filters_blacklist_show_all_btn">Показать все записи (%1$d)</string>
+
+    <string name="stopwords_toast_merged">Стоп-слова: добавлено %1$d, дубликатов %2$d.</string>
+    <string name="stopwords_toast_cleared">Стоп-слова перемещены в Корзину.</string>
+    <string name="stopwords_toast_exported">Стоп-слова экспортированы в .txt.</string>
+    <string name="stopwords_toast_io_error">Не удалось прочитать или записать .txt файл.</string>
+    <string name="blacklist_toast_import_summary">Добавлено %1$d, дубликатов %2$d, ошибок %3$d.</string>
+    <string name="blacklist_toast_exported">Чёрный список экспортирован в .txt.</string>
+    <string name="blacklist_toast_cleared">Чёрный список перемещён в Корзину.</string>
+    <string name="blacklist_toast_io_error">Ошибка чтения или записи файла ЧС.</string>
+
+    <!-- Экран «Шаблоны» -->
+    <string name="templates_screen_title">Шаблоны</string>
+    <string name="templates_add_btn">Новый шаблон</string>
+    <string name="templates_settings_title">Порядок и подстановки</string>
+    <string name="templates_settings_info">Шаблоны используются при нажатии «Написать».\n\n• «Случайный» никогда не отправляет один шаблон дважды подряд.\n• Переменные {модель} и {цена} и синонимайзер {Привет|Добрый день} работают только когда включены их тумблеры.</string>
+    <string name="templates_order_random">Случайный (без повторов)</string>
+    <string name="templates_order_sequential">По очереди</string>
+    <string name="templates_vars_toggle">Подстановка {модель}, {цена}</string>
+    <string name="templates_vars_hint">Подставляет название и цену из карточки объявления.</string>
+    <string name="templates_syn_toggle">Синонимайзер {Вариант1|Вариант2}</string>
+    <string name="templates_syn_hint">Случайно выбирает один вариант из фигурных скобок.</string>
+    <string name="templates_gesture_hint">Нажмите на шаблон для редактирования • Свайп влево — в Корзину</string>
+    <string name="templates_empty">Шаблонов пока нет. Нажмите «+» справа снизу, чтобы создать первый шаблон.</string>
+    <string name="templates_dialog_add_title">Новый шаблон</string>
+    <string name="templates_dialog_edit_title">Редактировать шаблон</string>
+    <string name="templates_field_title">Название шаблона</string>
+    <string name="templates_field_body">Текст сообщения</string>
+    <string name="templates_quick_insert_label">Быстрая вставка:</string>
+    <string name="templates_snippet_greeting">{Здравствуйте|Добрый день|Привет}</string>
+    <string name="templates_sample_model">iPhone 15 Pro 256 ГБ</string>
+    <string name="templates_preview_title">Превью результата:</string>
+    <string name="templates_preview_refresh">Обновить вариант</string>
+    <string name="templates_toast_blank_error">Заполните название и текст шаблона.</string>
+    <string name="templates_toast_saved">Шаблон сохранён.</string>
+
+    <!-- Экран встроенного WebView отклика (Режим 2) -->
+    <string name="webview_login_title">Вход в Авито (WebView)</string>
+    <string name="webview_reply_title">Отклик в Авито (WebView)</string>
+    <string name="webview_btn_done">Готово</string>
+    <string name="webview_btn_insert_chat">Вставить в чат</string>
+    <string name="webview_btn_switch_template">Сменить шаблон</string>
+    <string name="webview_btn_blacklist">В ЧС</string>
+    <string name="webview_toggle_autosend">Полная автоотправка (после паузы 4–11 с)</string>
+    <string name="webview_status_loading">Загрузка страницы объявления…</string>
+    <string name="webview_status_opening_chat">Открытие чата с продавцом…</string>
+    <string name="webview_status_ready_manual">Текст вставлен — проверьте и нажмите «Отправить».</string>
+    <string name="webview_status_autosend_countdown">Автоотправка через %1$d сек…</string>
+    <string name="webview_status_sent">Сообщение успешно отправлено.</string>
+    <string name="webview_status_auth_required">Требуется авторизация в аккаунте Авито внутри WebView.</string>
+    <string name="webview_status_selector_fallback">Поле чата не найдено — текст скопирован в буфер обмена.</string>
+    <string name="webview_status_rate_limited">Автоотправка остановлена: достигнут часовой лимит сообщений.</string>
+    <string name="webview_status_seller_cooldown">Автоотправка остановлена: этому продавцу уже писали за 24 ч.</string>
+    <string name="webview_autosend_dialog_title">Включить полную автоотправку?</string>
+    <string name="webview_autosend_dialog_body">Скрипт сам нажмёт кнопку «Отправить» после паузы 4–11 сек (с учётом лимита сообщений в час). Используйте осознанно — частая автоотправка повышает риск ограничений аккаунта Авито.</string>
+    <string name="webview_autosend_dialog_confirm">Включить автоотправку</string>
+    <string name="webview_toast_cookies_saved">Сессия Авито сохранена для WebView.</string>
+    <string name="webview_toast_fallback_copied">Селектор не найден. Текст скопирован в буфер — вставьте его вручную.</string>
+    <string name="webview_toast_blacklisted">Продавец добавлен в ЧС.</string>
+
+    <!-- Экран «Настройки» -->
+    <string name="settings_screen_title">Настройки</string>
+    <string name="settings_response_title">Гибридный режим отклика</string>
+    <string name="settings_response_subtitle">Способ отправки сообщения продавцу</string>
+    <string name="settings_response_help">Фоновый мониторинг всегда работает отдельно от аккаунта. Выбранный режим влияет только на момент, когда вы нажимаете «Написать».</string>
+    <string name="settings_response_one_click_desc">Копирует шаблон в буфер обмена и открывает объявление в официальном Авито или браузере.</string>
+    <string name="settings_response_webview_desc">Открывает объявление во встроенном браузере, нажимает «Написать» и вставляет текст шаблона.</string>
+    <string name="settings_response_assist_desc">Полуавтоматический помощник поверх официального приложения Авито (требует Accessibility).</string>
+    <string name="settings_webview_login_btn">Войти в Авито для WebView</string>
+    <string name="settings_assist_autosend_toggle">Автонажатие «Отправить» в Ассистенте</string>
+    <string name="settings_assist_autosend_hint">Если выключено (рекомендуется), ассистент только вставит текст, а отправите вы вручную.</string>
+
+    <string name="settings_engine_title">Фоновая работа и лента</string>
+    <string name="settings_engine_subtitle">Лимит: до %1$d карточек на каждый поиск</string>
+    <string name="settings_engine_info">• «Безлимитный (specialUse)» — круглосуточная работа для личного APK без 6-часового лимита Android 15.\n• «Стандартный (dataSync)» — квота 6 ч на Android 15 + автоматическое напоминание через 5,5 ч.\n• «Авто (OkHttp + WebView)» — быстрые запросы с авто-переходом на браузерный движок при блокировке 403/429.\n• Лимит ленты: считается отдельно для каждого поиска — при превышении самое старое объявление этого поиска убирается с экрана (оставаясь в .txt логе).</string>
+    <string name="settings_fgs_mode_label">Режим фонового сервиса (Android 15):</string>
+    <string name="settings_fgs_special_use">Безлимитный (specialUse)</string>
+    <string name="settings_fgs_data_sync">Стандартный (dataSync 6 ч)</string>
+    <string name="settings_scrape_engine_label">Движок загрузки страниц:</string>
+    <string name="settings_scrape_auto">Авто (OkHttp + WebView)</string>
+    <string name="settings_scrape_webview">Браузерный (WebView)</string>
+    <string name="settings_scrape_http">Быстрый (OkHttp)</string>
+    <string name="settings_feed_limit_label">Максимум карточек на каждый поиск:</string>
+    <string name="settings_feed_limit_chip">%1$d шт</string>
+    <string name="settings_feed_limit_hint">Лимит считается отдельно для каждого поиска, чтобы активные категории (например, авто) не вытесняли телефоны. Старые карточки остаются в лог-файле .txt и не дублируются.</string>
+
+    <string name="settings_night_title">Ночной режим (Расписание)</string>
+    <string name="settings_night_subtitle_on">Активен: %1$s — %2$s</string>
+    <string name="settings_night_subtitle_off">Выключен (круглосуточно)</string>
+    <string name="settings_night_help">Поддерживает переход через полночь (например, 23:00 — 08:00). В тихом сборе утром придёт 1 сводное уведомление.</string>
+    <string name="settings_night_toggle">Включить ночное расписание</string>
+    <string name="settings_night_from_btn">С %1$s</string>
+    <string name="settings_night_to_btn">До %1$s</string>
+    <string name="settings_night_behavior_pause">Полная пауза</string>
+    <string name="settings_night_behavior_silent">Тихий сбор (без звука)</string>
+
+    <string name="settings_antiban_title">Антибан и прокси</string>
+    <string name="settings_antiban_subtitle">Интервал %1$d–%2$d с • до %3$d/ч</string>
+    <string name="settings_antiban_help">Почему возникают баны (HTTP 429 / 439 / капча):\nАвито ограничивает частоту запросов с одного IP-адреса. Обычный режим делает всего 1 запрос на задачу. Нагрузку повышают короткие интервалы (&lt; 45 с), одинаковые дублирующиеся задачи, частые ручные обновления и включённая догрузка карточек.\n\nКак снизить риск:\n• держите интервал 45–90 с и догрузку карточек выключенной;\n• не дублируйте один и тот же поиск;\n• если IP словил лимит — переключите Wi-Fi/мобильную сеть (или на 5 с «Режим полёта» для смены IP) либо укажите прокси.</string>
+    <string name="settings_interval_label">Случайный интервал проверки (сек):</string>
+    <string name="settings_interval_min">От (сек)</string>
+    <string name="settings_interval_max">До (сек)</string>
+    <string name="settings_err_interval">Интервал не менее 10 сек, и «От» не больше «До».</string>
+    <string name="settings_max_msg_hour">Лимит автосообщений в час (1–60)</string>
+    <string name="settings_err_msg_limit">Укажите значение от 1 до 60.</string>
+    <string name="settings_proxy_label">Прокси для мониторинга:</string>
+    <string name="settings_proxy_none">Выкл</string>
+    <string name="settings_proxy_http">HTTP</string>
+    <string name="settings_proxy_socks5">SOCKS5</string>
+    <string name="settings_proxy_host">Хост / IP</string>
+    <string name="settings_proxy_port">Порт</string>
+    <string name="settings_proxy_user">Логин (опц.)</string>
+    <string name="settings_proxy_pass">Пароль (опц.)</string>
+
+    <string name="settings_theme_title">Тема оформления</string>
+    <string name="settings_theme_system">Системная</string>
+    <string name="settings_theme_light">Светлая</string>
+    <string name="settings_theme_dark">Тёмная</string>
+    <string name="settings_theme_ash">Пепельная</string>
+
+    <string name="settings_log_title">Текстовый лог находок (.txt)</string>
+    <string name="settings_log_default_path">Documents/AvitoHunter/found_listings.txt</string>
+    <string name="settings_log_help">Каждое подходящее объявление дописывается новой строкой в .txt файл для удобного просмотра или переноса.</string>
+    <string name="settings_log_current">Текущий файл: %1$s</string>
+    <string name="settings_log_pick_btn">Выбрать или создать свой .txt файл</string>
+    <string name="settings_log_reset_btn">Вернуть стандартный путь</string>
+    <string name="settings_toast_log_selected">Выбран файл лога: %1$s</string>
+    <string name="settings_toast_log_reset">Восстановлен стандартный путь лог-файла.</string>
+
+    <string name="settings_debug_title">Тест и отладка</string>
+    <string name="settings_debug_subtitle">Демо-карточки для проверки интерфейса</string>
+
+    <!-- Ассистент Режима 3 (AccessibilityService) -->
+    <string name="assist_service_label">QuickLot Ассистент</string>
+    <string name="assist_service_description">Полуавтоматическая вставка выбранного шаблона сообщения строго внутри официального приложения Авито по вашему нажатию. Задача сгорает через 20 секунд.</string>
+    <string name="settings_assist_title">Ассистент поверх Авито (Режим 3)</string>
+    <string name="settings_assist_status_enabled">Включён в системе</string>
+    <string name="settings_assist_status_disabled">Выключен (рекомендуется по умолчанию)</string>
+    <string name="settings_assist_scope_hint">Работает строго внутри com.avito.android и только 20 секунд после нажатия «Ассистент». При сворачивании Авито задача сбрасывается мгновенно.</string>
+    <string name="settings_assist_steps">Как включить:\n1. Нажмите кнопку ниже, чтобы открыть «Специальные возможности».\n2. Найдите «Установленные приложения» → «QuickLot Ассистент».\n3. Включите переключатель и вернитесь в приложение.</string>
+    <string name="settings_assist_open_system">Открыть «Специальные возможности»</string>
+    <string name="assist_error_not_enabled">Сначала включите «QuickLot Ассистент» в Настройках.</string>
+    <string name="assist_error_avito_missing">Официальное приложение Авито не установлено.</string>
+    <string name="assist_toast_launched">Открываем Авито. Ассистент активен 20 секунд…</string>
+
+    <!-- Резервная копия (JSON) -->
+    <string name="settings_backup_title">Резервная копия (.json)</string>
+    <string name="settings_backup_subtitle">Перенос поисков, диапазонов, фильтров, ЧС, шаблонов и расписания</string>
+    <string name="settings_backup_export_btn">Экспорт всех настроек (.json)</string>
+    <string name="settings_backup_import_btn">Импорт настроек (.json)</string>
+    <string name="settings_backup_security_note">Пароль прокси и локальные пути файлов не сохраняются в JSON для безопасности. Отдельный импорт/экспорт .txt доступен во вкладке «Фильтры».</string>
+    <string name="backup_import_dialog_title">Как применить резервную копию?</string>
+    <string name="backup_import_dialog_summary">Найдено в файле: поисков — %1$d, стоп-слов — %2$d, аккаунтов в ЧС — %3$d, шаблонов — %4$d.</string>
+    <string name="backup_import_dialog_skipped">Пропущено битых записей: поисков — %1$d, ссылок ЧС — %2$d.</string>
+    <string name="backup_import_mode_merge">Объединить (добавить без дубликатов)</string>
+    <string name="backup_import_mode_replace">Заменить полностью</string>
+    <string name="backup_toast_export_ok">Резервная копия успешно сохранена.</string>
+    <string name="backup_toast_import_ok">Импорт завершён: поисков %1$d, стоп-слов %2$d, ЧС %3$d, шаблонов %4$d.</string>
+    <string name="backup_error_invalid_file">Файл повреждён или не является резервной копией QuickLot.</string>
+    <string name="backup_error_unsupported_version">Версия схемы файла не поддерживается этой версией приложения.</string>
+
+    <!-- v1.5.0: время мониторинга, выбор браузера, звук уведомлений, Корзина в Настройках -->
+    <string name="monitor_time_range_from_to">Мониторинг: %1$s — %2$s</string>
+    <string name="monitor_time_range_from">Запущен с %1$s</string>
+    <string name="monitor_time_range_last">Последняя проверка: %1$s</string>
+    <string name="monitor_toast_seller_url_missing">Профиль продавца не найден в карточке — откройте объявление в браузере и нажмите «В ЧС» сверху.</string>
+    <string name="browser_go_cd">Перейти</string>
+
+    <string name="settings_browser_title">Чем открывать объявления</string>
+    <string name="settings_browser_builtin">Встроенный мини-браузер</string>
+    <string name="settings_browser_info">Выберите, чем открывать поиски и объявления: встроенный мини-браузер (с кнопкой «В ЧС» и стоп-словами), установленное приложение площадки (Авито, eBay, OLX, Юла и др.) или внешний браузер (Chrome, Brave, Яндекс и др.).</string>
+
+    <string name="settings_notif_title">Уведомления и звук</string>
+    <string name="settings_notif_subtitle">Мелодия, вибрация, экран и напоминалка о паузе</string>
+    <string name="settings_notif_info">Здесь можно выбрать отдельную громкую мелодию для новых объявлений (через системный канал Android), настроить вибрацию и включение экрана при находке.</string>
+    <string name="settings_notif_pick_sound_btn">Выбрать мелодию и громкость (системные)</string>
+    <string name="settings_notif_vibration_toggle">Вибрация при новом объявлении</string>
+    <string name="settings_notif_wake_screen_toggle">Включать экран при находке</string>
+    <string name="settings_notif_wake_screen_hint">Кратковременно подсвечивает экран на 3 секунды, чтобы не пропустить выгодный лот.</string>
+
+    <string name="settings_theme_system_small">Как в системе</string>
+    <string name="settings_trash_subtitle">Элементов в корзине: %1$d</string>
+    <string name="settings_trash_hint">Сюда попадают удалённые поиски, шаблоны, аккаунты ЧС и стоп-слова. Их можно вернуть в 1 клик или очистить навсегда.</string>
+    <string name="settings_trash_open_btn">Открыть корзину (%1$d)</string>
+
+    <!-- v1.5.1: разовая проверка ↻, каналы вибрации, контекстное меню поиска -->
+    <string name="notif_channel_listings_novibe_name">Новые объявления (без вибрации)</string>
+    <string name="monitor_scan_once_cd">Обновить сейчас (разовая проверка)</string>
+    <string name="monitor_toast_scan_once_started">Запущена разовая проверка…</string>
+    <string name="monitor_task_menu_open">Открыть в браузере</string>
+    <string name="monitor_task_menu_edit">Редактировать</string>
+    <string name="monitor_task_menu_trash">В Корзину</string>
+
+    <!-- v1.6.0: обмен поиском с другом -->
+    <string name="monitor_task_menu_share">Поделиться с другом</string>
+    <string name="monitor_share_task_chooser">Отправить поиск другу</string>
+    <string name="monitor_task_paste_friend_btn">Вставить поиск от друга</string>
+    <string name="monitor_paste_friend_ok">Поиск и диапазоны подставлены из буфера!</string>
+    <string name="monitor_paste_friend_invalid">В буфере нет ссылки или кода поиска QuickLot.</string>
+
+    <!-- v1.6.1: быстрая смена браузера и короткие кнопки лога -->
+    <string name="monitor_switch_browser_cd">Выбрать приложение или браузер</string>
+    <string name="monitor_toast_browser_changed">Браузер по умолчанию: %1$s</string>
+    <string name="settings_log_open_short_btn">Открыть .txt</string>
+    <string name="settings_log_share_short_btn">Поделиться</string>
+
+    <!-- v1.6.2: статус базы и фильтр цены От/До -->
+    <string name="monitor_task_baseline_ready">База собрана • ждёт новые</string>
+    <string name="monitor_task_baseline_pending">Ожидает первого сбора базы</string>
+    <string name="monitor_task_min_price_label">Цена от (₽)</string>
+    <string name="monitor_task_max_price_label">Цена до (₽)</string>
+
+    <!-- v1.6.3: лог диагностики парсера -->
+    <string name="settings_diag_title">Лог диагностики</string>
+    <string name="settings_diag_subtitle">Записей: %1$d (структура, ошибки, фильтры)</string>
+    <string name="settings_diag_info">Записывает каждый цикл проверки: движок (OkHttp/WebView), число лотов и причины отсева. Коды: 429 — частые запросы (автопауза), 439 — антибот/капча, 403 — блок IP, 5xx — сбой Авито.</string>
+    <string name="settings_diag_empty">Лог пока пуст. Запустите мониторинг или нажмите кнопку обновления ↻ — здесь появятся подробности проверки.</string>
+    <string name="settings_diag_copy_btn">Скопировать</string>
+    <string name="settings_diag_share_btn">Отправить .txt</string>
+    <string name="settings_diag_clear_btn">Очистить лог диагностики</string>
+    <string name="settings_diag_share_chooser">Отправить лог диагностики</string>
+    <string name="settings_diag_toast_copied">Лог диагностики скопирован в буфер обмена</string>
+    <string name="settings_diag_toast_cleared">Лог диагностики очищен</string>
+    <string name="settings_diag_toast_share_err">Не удалось подготовить файл лога</string>
+
+    <!-- v1.6.4: статус проверки, две даты, свежее, скрытие с отменой -->
+    <string name="monitor_task_scanning_now">Проверяю сейчас…</string>
+    <string name="monitor_task_last_check_line">Пров: %1$s</string>
+    <string name="monitor_task_last_lot_line">Лот: %1$s</string>
+    <string name="monitor_badge_fresh">Новое</string>
+    <string name="monitor_listing_hidden_snackbar">Скрыто: %1$s</string>
+
+    <!-- v1.7.0: разделённые метрики и предупреждение 429 -->
+    <string name="monitor_compact_feed_line">В ленте: %1$d (до %2$d/поиск)</string>
+    <string name="monitor_compact_filtered_line">Отсеяно: %1$d</string>
+    <string name="monitor_toast_429_wait_hint">После HTTP 429 лучше подождать 1–2 мин или сменить IP (авиарежим), иначе лимит продлится.</string>
+
+    <!-- v1.8.0: каналы звука/тишины и автодобор продавца для ЧС -->
+    <string name="notif_channel_listings_nosound_name">Новые объявления (без звука)</string>
+    <string name="notif_channel_listings_silent_name">Новые объявления (беззвучно)</string>
+    <string name="notif_channel_listings_custom_audio_name">Новые объявления (всплывающие)</string>
+    <string name="monitor_toast_seller_fetch_captcha">Авито запросил проверку при загрузке продавца — откройте объявление в браузере.</string>
+
+    <!-- v1.9.0: жесты свайпа и напоминалка о паузе с 5 треками -->
+    <string name="settings_swipe_title">Жесты и свайпы</string>
+    <string name="settings_swipe_mode_reveal">Свайп с фиксацией (кнопка подтверждения)</string>
+    <string name="settings_swipe_mode_instant">Мгновенный свайп</string>
+    <string name="settings_swipe_mode_menu">Только меню / долгое нажатие</string>
+    <string name="settings_reminder_title">Напоминалка о паузе / стопе</string>
+    <string name="settings_reminder_subtitle">Лимит %1$d с • Повтор %2$d мин × %3$d</string>
+    <string name="settings_reminder_subtitle_full">До конца • Повтор %1$d мин × %2$d</string>
+    <string name="settings_reminder_repeat_toggle">Повторять напоминание до открытия приложения</string>
+    <string name="settings_reminder_respect_night">Учитывать ночной режим (тихо)</string>
+    <string name="settings_reminder_duration_label">Лимит длительности мелодии:</string>
+    <string name="settings_reminder_duration_sec">%1$d с</string>
+    <string name="settings_reminder_duration_full">До конца</string>
+    <string name="settings_reminder_tracks_label">Мелодия (5 синтезированных + системная):</string>
+    <string name="settings_reminder_track_1">Ритм 1</string>
+    <string name="settings_reminder_track_2">Аккорд 2</string>
+    <string name="settings_reminder_track_3">Импульс 3</string>
+    <string name="settings_reminder_track_4">Звонок 4</string>
+    <string name="settings_reminder_track_5">Пульс 5</string>
+    <string name="settings_reminder_track_system">Системная</string>
+    <string name="settings_reminder_preview_btn">Прослушать</string>
+    <string name="settings_reminder_stop_btn">Стоп</string>
+
+    <!-- v1.9.1: ручная пауза, свой звук и настройка повторов -->
+    <string name="settings_reminder_manual_pause_toggle">Напоминать при ручной паузе</string>
+    <string name="settings_reminder_track_custom">Свой файл…</string>
+    <string name="settings_reminder_interval_label">Интервал повторов:</string>
+    <string name="settings_reminder_interval_min">%1$d мин</string>
+    <string name="settings_reminder_count_label">Количество повторов:</string>
+    <string name="settings_reminder_count_times">%1$d×</string>
+    <string name="settings_show_reply_button">Показывать кнопку «Написать | ↻» в карточке</string>
+    <string name="monitor_color_legend_title">Справка по карточкам и значкам</string>
+    <string name="monitor_color_legend_body">Иконки времени:\n• В поиске: часы (🕒) — когда пришло последнее новое объявление и сколько прошло времени в скобках; галочка (☑) — когда поиск проверялся последний раз\n• В карточке: часы (🕒) — публикация на Авито («--:--», если скрыта в выдаче); галочка (☑) — когда поймало приложение\n\nЦвета карточек:\n• Фиолетовая — новая находка (до 5 мин)\n• Зелёная — выгодная / топ-цена\n• Синяя — обычное объявление\n• Серая — уже просмотрено\n• Красная — продавец в чёрном списке\n\nКнопка «В ЧС» и жесты:\n• Светлая «В ЧС» — добавить продавца в чёрный список\n• Ярко-красная залитая «В ЧС» — совпадение с забаненным магазином; потяните экран вниз (свайп вниз), чтобы убрать все такие карточки в ЧС и сразу проверить обновления\n• Кнопка стрелок у «Ленты находок» — свернуть/развернуть все группы (состояние каждой группы запоминается)\n• Нажатие на ★ рейтинг — открыть профиль продавца\n• Свайп поиска вправо — изменить, влево — удалить\n• Свайп находки — скрыть; долгое нажатие — меню\n\nПочему бывают 429 / 439 / капча:\nАвито ограничивает частоту запросов с одного IP. Держите интервал 45–90 с, не дублируйте поиски и не включайте догрузку карточек без прокси. При лимите помогает смена сети (Wi-Fi ↔ мобильный или 5 с «Режим полёта»).</string>
+    <string name="action_ok">Понятно</string>
+    <string name="action_blacklist_short">В ЧС</string>
+    <string name="time_yesterday">Вчера</string>
+    <string name="settings_time_format_title">Формат даты и времени на карточках</string>
+    <string name="settings_time_format_smart">Умный (авто)</string>
+    <string name="settings_time_format_time_only">Только время</string>
+    <string name="settings_time_format_date_time">Дата и время</string>
+    <string name="settings_time_format_hint">Умный режим: сегодня — время (10:06), вчера — «Вчера», старше — дата (20.12).</string>
+    <string name="settings_fetch_card_details_title">Догружать время и продавца из карточки</string>
+    <string name="settings_fetch_card_details_warning">Выключено по умолчанию (рекомендуется). Заходит внутрь 1–2 новых объявлений за цикл, если Авито скрыло время/продавца в выдаче. На одном IP повышает риск капчи и HTTP 429.</string>
+    <string name="settings_antiban_ip_note">Совет: баны и капча привязаны к одному IP. Чем меньше лишних запросов, тем быстрее и стабильнее приходят новые карточки. Для смены мобильного IP достаточно на 5 сек включить «Режим полёта».</string>
+    <string name="notif_unread_subtext">Непрочитано: %1$d</string>
+    <string name="notif_status_content_unread">Проверка: %1$s • Новых: %2$d</string>
+    <string name="settings_notif_group_melody">Мелодия и длительность сигнала</string>
+    <string name="settings_notif_group_pause">Напоминалка о паузе и стопе</string>
+    <string name="monitor_collapse_all_groups_cd">Свернуть все группы</string>
+    <string name="monitor_expand_all_groups_cd">Развернуть все группы</string>
+    <string name="monitor_toast_pull_swept_and_scan">Убрано в ЧС: %1$d • Проверяю обновления...</string>
+    <string name="monitor_toast_pull_swept_only">Убрано в ЧС: %1$d</string>
+</resources>
